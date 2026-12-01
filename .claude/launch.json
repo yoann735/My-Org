@@ -306,6 +306,31 @@
         "--strictPort"
       ],
       "port": 5338
+    },
+    {
+      "name": "mealweek-avant-passer-j",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "preview",
+        "/private/tmp/claude-501/-Users-yoannlmr-Documents-D-v---projets-Claude-Projets-My-Org-My-Org/08a91f27-1947-48c5-9394-f468a859ac69/scratchpad/avant",
+        "--port",
+        "5339",
+        "--strictPort"
+      ],
+      "port": 5339
+    },
+    {
+      "name": "mealweek-apres-passer-j",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "preview",
+        "--port",
+        "5340",
+        "--strictPort"
+      ],
+      "port": 5340
     }
   ]
 }

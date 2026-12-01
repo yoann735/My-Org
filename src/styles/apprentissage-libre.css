@@ -261,7 +261,7 @@
 
 /* (26/10) « À apprendre » : étoile au coin de chaque vignette (toujours visible au doigt, au survol à la souris si non taguée) */
 .alib2-carte { position: relative; }
-.alib2-aap { position: absolute; top: 7px; right: 7px; z-index: 2; }
+.alib2-aap { position: absolute; top: 7px; right: 7px; z-index: 2; display: flex; gap: 4px; }
 .alib2-aap .ac-icone { width: 26px; height: 26px; border-radius: 8px; }
 .alib2-carte:not(.aap) .alib2-aap { opacity: 0; transition: opacity .12s; }
 .alib2-carte:hover .alib2-aap, .alib2-carte:focus-within .alib2-aap { opacity: 1; }
@@ -311,3 +311,23 @@
 .alib2-nbvues.zero { color: var(--text-3); }
 .alib2-nbvues.zero::before { background: var(--text-3); opacity: .7; }
 .alib2 { --alib2-oeil: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); }
+
+/* (01/12) PASSER DANS LES J — bouton discret, pastille « J » en série, bouton de lot dans la barre de sélection */
+.pj-bt { color: var(--text-2); transition: color .12s, background .12s; }
+.pj-bt:hover:not(:disabled) { color: var(--accent); }
+.pj-bt:disabled { opacity: .45; cursor: default; }
+.alib2-tag.pj-pastille { color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); min-width: 19px; justify-content: center; }
+.alib2-selbarre .pj-lot { display: inline-flex; align-items: center; gap: 6px; transition: background .12s, border-color .12s, color .12s; }
+.alib2-selbarre .pj-lot:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); }
+@media (hover: hover) { .alib2-carte .alib2-aap .pj-bt { opacity: 0; transition: opacity .12s, color .12s; } .alib2-carte:hover .alib2-aap .pj-bt, .alib2-carte:focus-within .alib2-aap .pj-bt { opacity: 1; } }
+/* message « Passée dans les J · Annuler » : en HAUT (en bas, il couvrirait Skip / Su et la barre de sélection), au-dessus de l'aperçu */
+.pj-toast-hote .sn-toast.pj-toast { top: calc(58px + env(safe-area-inset-top)); bottom: auto; z-index: 1300; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
+.pj-toast-hote .sn-toast-texte { white-space: normal; line-height: 1.35; }
+/* le message ne bloque jamais un toucher (Su, Skip, étoile, bouton J…) : seul « Annuler » est cliquable ;
+   téléphone : dans l'en-tête de la série (au-dessus de la carte et de ses boutons) */
+.pj-toast-hote .sn-toast.pj-toast { pointer-events: none; }
+.pj-toast-hote .sn-toast.pj-toast .sn-toast-action { pointer-events: auto; }
+.pj-toast-hote .sn-toast.pj-toast.mobile { top: calc(10px + env(safe-area-inset-top)); }
+/* série : bouton J et pastille rangés à droite, à côté de l'étoile (jamais sous le message centré) */
+.alib-etiquette .pj-bt, .alib-etiquette .pj-pastille { margin-left: auto; }
+.alib-etiquette .pj-bt + .aap-bt, .alib-etiquette .pj-pastille + .aap-bt { margin-left: 6px; }

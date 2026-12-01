@@ -8,7 +8,10 @@
    AUCUNE autre écriture, ni pendant ni après la session (v2, 25/10 : plus de liste à vider — toutes les
    flashcards sont dans le mode Apprentissage d'office).
    Gestes (téléphone) : toucher = retourner ; au verso, glisser à droite = Su, à gauche = Pas su.
-   Clavier (bureau) : Espace = retourner ; ← ou 1 = Pas su ; → ou 2 = Su ; S = Skip.
+   Clavier (bureau) : Espace = retourner ; ← ou 1 = Pas su ; → ou 2 = Su ; S = Skip ; J = Passer dans les J.
+   (01/12) « PASSER DANS LES J » (Nouvelle seulement, recto comme verso, touche J) : seule exception, geste explicite —
+   même fonction que « Passer en révision » en séance (./passerDansLesJ.jsx). La série n'en est pas changée (la carte
+   reste dans la file, pastille « J ») ; message « Passée dans les J · Annuler » 5 s.
    ============================================================ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../shared/Icon.jsx';
@@ -17,6 +20,8 @@ import { FaceCarte, BadgePassages } from './FaceCarte.jsx';
 import { BoutonAApprendre } from '../components/BoutonAApprendre.jsx';
 import { nouvelleSession, carteCourante, repondre, passer, finir, bilan } from './session.js';
 import { passagesDe } from './tableauBord.js';
+import { estNouvelle } from '../lib/categoriesFC.js';
+import { passerUneDansLesJ, annulerPassages, messagePasserJ, BoutonPasserJ, TOUCHE_PASSER_J } from './passerDansLesJ.jsx';
 
 const pl = (n, s, p = s + 's') => `${n} ${n > 1 ? p : s}`;
 
@@ -44,8 +49,28 @@ export function SessionApprentissage({ ctx, ids, onQuitter, pleinEcran = false }
   const pasSu = () => retournee && agir((x) => repondre(x, false));
   const skip = () => agir(passer);
 
+  // (01/12) passer la carte affichée dans les J — la file, les suites et la face affichée ne bougent pas
+  const [passeesJ, setPasseesJ] = useState({}); // id → acte (pastille « J », annulation)
+  const [ecritureJ, setEcritureJ] = useState(false);
+  const peutPasserJ = !!(carte && !passeesJ[carte.id] && estNouvelle(carte));
+  const passerJ = async () => {
+    if (!peutPasserJ || ecritureJ) return;
+    setEcritureJ(true);
+    try {
+      const r = await passerUneDansLesJ(carte, { reglages: ctx.reglagesFC });
+      if (!r) return;
+      setPasseesJ((x) => ({ ...x, [r.id]: r.acte }));
+      await ctx.reload();
+      messagePasserJ({ texte: 'Passée dans les J', mobile: pleinEcran, annuler: async () => {
+        await annulerPassages([r], { reglages: ctx.reglagesFC });
+        setPasseesJ((x) => { const n = { ...x }; delete n[r.id]; return n; });
+        await ctx.reload();
+      } });
+    } finally { setEcritureJ(false); }
+  };
+
   // clavier (bureau)
-  const actions = useRef({}); actions.current = { su, pasSu, skip, retourner: () => setRetournee(true), retournee, fin: s.fin };
+  const actions = useRef({}); actions.current = { su, pasSu, skip, passerJ, retourner: () => setRetournee(true), retournee, fin: s.fin };
   useEffect(() => {
     const onKey = (e) => {
       const a = actions.current;
@@ -55,6 +80,7 @@ export function SessionApprentissage({ ctx, ids, onQuitter, pleinEcran = false }
       else if (e.key === 'ArrowRight' || e.key === '2') { if (a.retournee) { e.preventDefault(); a.su(); } }
       else if (e.key === 'ArrowLeft' || e.key === '1') { if (a.retournee) { e.preventDefault(); a.pasSu(); } }
       else if (e.key === 's' || e.key === 'S') { e.preventDefault(); a.skip(); }
+      else if (e.key.toLowerCase() === TOUCHE_PASSER_J) { e.preventDefault(); a.passerJ(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -107,6 +133,8 @@ export function SessionApprentissage({ ctx, ids, onQuitter, pleinEcran = false }
             <span className="alib-cours">{(fiches[carte.ficheId] || {}).titre || ''}</span>
             <BadgePassages n={passagesDe(ctx.db.learningPassages, carte.id)} />
             {suite > 0 && <span className="pill accent alib-suite" title="Encore un « Su » d’affilée et la carte est sue">1 Su sur 2</span>}
+            {passeesJ[carte.id] && <span className="alib2-tag pj-pastille" data-pastille-j={carte.id} title="Passée dans les J pendant cette série">J</span>}
+            {peutPasserJ && <BoutonPasserJ onPasser={passerJ} disabled={ecritureJ} classe="ac-icone" taille={pleinEcran ? 18 : 15} raccourci={!pleinEcran} />}
             <BoutonAApprendre ctx={ctx} carte={carte} classe="ac-icone" taille={pleinEcran ? 18 : 15} mobile={pleinEcran} />
           </div>
           <button type="button" className="sfc-carte" key={carte.id + ':' + (retournee ? 'v' : 'r')} data-carte={carte.id}

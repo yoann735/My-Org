@@ -18,6 +18,10 @@
    (07/11) COMPTEUR DE VUES (lib/vuesCartes.js, calculé depuis le journal des révisions) : œil + nombre sur chaque vignette
      (components/BadgeVues.jsx), tris « Moins vues → plus vues » / « Plus vues → moins vues » (menu Tri, avec « Moins
      passées d'abord »), filtre par tranches 0 · 1–2 · 3–5 · 6–10 · >10 (plusieurs, combinables avec les autres filtres).
+   (01/12) « PASSER DANS LES J » (./passerDansLesJ.jsx) : bouton sur chaque vignette Nouvelle (à côté de l'étoile) et,
+     avec une sélection, « Passer dans les J (N) » dans la barre (N = Nouvelles de la sélection ; les autres sont
+     ignorées et le message le dit). Même fonction que « Passer en révision » en séance ; message 5 s avec « Annuler ».
+     Ni la sélection, ni l'ordre, ni les filtres ne changent.
    Téléphone (`mobile`) : recherche en tête, filtres dans une feuille du bas, vignettes pleine largeur.
    Lecture seule : rien n'est écrit, sauf une note qu'on tape (learning_set.notes, jamais la carte) et, en session, le
    compteur de passages (learning_set.passages, jamais la carte).
@@ -44,6 +48,7 @@ import {
 } from './tableauBord.js';
 import { useVues, vuesDe, TRANCHES_VUES } from '../lib/vuesCartes.js';
 import { BadgeVues } from '../components/BadgeVues.jsx';
+import { passerUneDansLesJ, passerLotDansLesJ, annulerPassages, messagePasserJ, texteLot, BoutonPasserJ } from './passerDansLesJ.jsx';
 import '../../styles/apprentissage-libre.css';
 
 const pl = (n, s, p = s + 's') => `${n} ${n > 1 ? p : s}`;
@@ -75,6 +80,7 @@ export function EcranApprentissage({ ctx, mobile = false, onRetour = null }) {
   const [tri, setTriBrut] = useState(() => { const t = lire(CLE_TRI, ''); return TRIS.some((x) => x.cle === t) ? t : ''; });
   const { comptes: vues, pret: vuesPretes } = useVues(); // (07/11) compteur de vues, mis à jour à chaque notation
   const setTri = (t) => { setTriBrut(t); ecrire(CLE_TRI, t); };
+  const [ecritureJ, setEcritureJ] = useState(false); // (01/12) passage dans les J en cours
 
   const total = useMemo(() => toutesLesCartes(db).length, [db]);
   const choix = useMemo(() => choixFiltres(db, ctx.stats), [db, ctx.stats]);
@@ -106,6 +112,30 @@ export function EcranApprentissage({ ctx, mobile = false, onRetour = null }) {
   const cocherCarte = (id) => setSel((l) => basculerCarte(l, id));
   const cocherGroupe = (ids) => setSel((l) => basculerGroupe(l, ids));
   const reinitialiser = () => setFiltres(FILTRES_VIDES);
+  // (01/12) PASSER DANS LES J — une carte (vignette) ou les Nouvelles de la sélection (barre)
+  const parId = new Map(toutesLesCartes(db).map((c) => [c.id, c]));
+  const cartesSel = resume.ids.map((id) => parId.get(id)).filter(Boolean);
+  const nouvellesSel = cartesSel.filter(estNouvelle).length;
+  const proposerAnnulation = (texte, passes) => messagePasserJ({ texte, mobile, annuler: async () => { await annulerPassages(passes, { reglages: ctx.reglagesFC }); await ctx.reload(); } });
+  const passerJUne = async (q) => {
+    if (ecritureJ) return;
+    setEcritureJ(true);
+    try {
+      const r = await passerUneDansLesJ(q, { reglages: ctx.reglagesFC });
+      if (!r) return;
+      await ctx.reload();
+      proposerAnnulation('Passée dans les J', [r]);
+    } finally { setEcritureJ(false); }
+  };
+  const passerJSelection = async () => {
+    if (ecritureJ || !nouvellesSel) return;
+    setEcritureJ(true);
+    try {
+      const { passes, ignorees } = await passerLotDansLesJ(cartesSel, { reglages: ctx.reglagesFC });
+      await ctx.reload();
+      if (passes.length) proposerAnnulation(texteLot(passes.length, ignorees), passes);
+    } finally { setEcritureJ(false); }
+  };
   const nbFiltres = filtres.matieres.length + filtres.coursInclus.length + filtres.coursExclus.length + (filtres.nouvelles ? 1 : 0) + (filtres.aApprendre ? 1 : 0) + filtres.types.length + filtres.vues.length;
 
   const titre = (
@@ -180,6 +210,12 @@ export function EcranApprentissage({ ctx, mobile = false, onRetour = null }) {
         {resume.horsFiltre > 0 && <span className="hint"> dont {resume.horsFiltre} hors filtre</span>}</span>
       <button type="button" className="linklike alib2-vider" onClick={vider} data-act="vider-selection">Vider la sélection</button>
       <span style={{ flex: 1 }} />
+      {nouvellesSel > 0 && (
+        <button type="button" className="btn sm pj-lot" onClick={passerJSelection} disabled={ecritureJ || enSynchro} data-act="passer-j-selection" data-n={nouvellesSel}
+          title={`Passer les ${pl(nouvellesSel, 'carte Nouvelle', 'cartes Nouvelles')} de la sélection dans les J (J0 aujourd’hui)${resume.n > nouvellesSel ? ` — ${resume.n - nouvellesSel} déjà dans les J, inchangée${resume.n - nouvellesSel > 1 ? 's' : ''}` : ''}`}>
+          <Icon name="calendar" size={13} /> Passer dans les J <span className="tnum">({nouvellesSel})</span>
+        </button>
+      )}
       <button type="button" className="btn primary sm alib-lancer" onClick={lancer} disabled={enSynchro} data-act="lancer-selection" title={`Lancer une session sur la sélection (${pl(resume.n, 'carte')})`}>
         <Icon name="play" size={13} /> Lancer
       </button>
@@ -196,7 +232,7 @@ export function EcranApprentissage({ ctx, mobile = false, onRetour = null }) {
     <ul className={'alib2-cartes ' + vue}>
       {cartes.map((q) => (
         <Vignette key={q.id} ctx={ctx} mobile={mobile} q={q} vue={vue} note={notes[q.id]} onOuvrir={() => setApercu(q.id)}
-          coche={selSet.has(q.id)} onCocher={() => cocherCarte(q.id)} passages={passagesDe(passages, q.id)} vues={vuesDe(vues, q.id)} vuesPretes={vuesPretes} />
+          coche={selSet.has(q.id)} onCocher={() => cocherCarte(q.id)} onPasserJ={() => passerJUne(q)} ecritureJ={ecritureJ} passages={passagesDe(passages, q.id)} vues={vuesDe(vues, q.id)} vuesPretes={vuesPretes} />
       ))}
     </ul>
   );
@@ -498,7 +534,7 @@ function MiniatureImage({ imageId }) {
 const imageDe = (q) => q.imageId || (q.occlusion && q.occlusion.imageId) || ((imageGeneraleDe(q) || {}).imageId) || null;
 
 /* ---- VIGNETTE : recto en haut, verso en dessous (tronqué, « voir plus »), image, tag « Nouvelle » ---- */
-function Vignette({ ctx, mobile, q, vue, note, onOuvrir, coche = false, onCocher, passages = 0, vues = 0, vuesPretes = true }) {
+function Vignette({ ctx, mobile, q, vue, note, onOuvrir, coche = false, onCocher, onPasserJ, ecritureJ = false, passages = 0, vues = 0, vuesPretes = true }) {
   const [plus, setPlus] = useState(false);
   const nouvelle = estNouvelle(q);
   const type = typeCarte(q);
@@ -510,7 +546,7 @@ function Vignette({ ctx, mobile, q, vue, note, onOuvrir, coche = false, onCocher
     <li className={'alib2-carte' + (nouvelle ? ' nouvelle' : '') + (estAApprendre(q) ? ' aap' : '') + (coche ? ' cochee' : '')} data-carte={q.id} data-type={type}>
       <CaseACocher className="alib2-case carte" title={coche ? 'Retirer de la sélection' : 'Ajouter à la sélection'} onClick={(e) => e.stopPropagation()}
         checked={coche} onChange={() => onCocher()} ariaLabel={(coche ? 'Retirer de la sélection : ' : 'Sélectionner : ') + recto.slice(0, 60)} />
-      <span className="alib2-aap"><BoutonAApprendre ctx={ctx} carte={q} classe="ac-icone" taille={mobile ? 17 : 14} mobile={mobile} /></span>
+      <span className="alib2-aap">{nouvelle && onPasserJ && <BoutonPasserJ onPasser={onPasserJ} disabled={ecritureJ} classe="ac-icone" taille={mobile ? 17 : 14} />}<BoutonAApprendre ctx={ctx} carte={q} classe="ac-icone" taille={mobile ? 17 : 14} mobile={mobile} /></span>
       <div role="button" tabIndex={0} className="alib2-vignette" onClick={onOuvrir} title="Ouvrir l’aperçu"
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOuvrir(); } }}>
         {(

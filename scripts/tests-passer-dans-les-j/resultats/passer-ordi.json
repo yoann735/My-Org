@@ -1,0 +1,265 @@
+{
+ "type": "ordi",
+ "resultats": [
+  {
+   "ok": true,
+   "m": "série lancée sur la sélection (nv-00, nv-01, j-1) : 1re carte nv-00",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "recto : bouton « Passer dans les J » présent, avec infobulle",
+   "d": "Passer dans les J (J0 aujourd’hui · revient demain) — touche J"
+  },
+  {
+   "ok": true,
+   "m": "recto : un toucher → nv-00 passée dans les J (sortie des Nouvelles, « passage_revision » au journal)",
+   "d": "due 2026-12-02"
+  },
+  {
+   "ok": true,
+   "m": "aucune fenêtre de confirmation",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "recto : carte (dueDate, état FSRS, tous les champs) identique à « Passer en révision » au même instant",
+   "d": "due 2026-12-02 · fsrs.due 2026-12-02 · state 0"
+  },
+  {
+   "ok": true,
+   "m": "message « Passée dans les J · Annuler »",
+   "d": "Passée dans les J Annuler"
+  },
+  {
+   "ok": true,
+   "m": "la série continue sur la même carte : pastille « J », bouton retiré",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "progression et face affichée inchangées",
+   "d": "0 / 3 sues"
+  },
+  {
+   "ok": true,
+   "m": "« Annuler » : nv-00 exactement comme avant (tous les champs)",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "journal : entrée d’annulation ajoutée (aucune ligne modifiée)",
+   "d": "2 entrées"
+  },
+  {
+   "ok": true,
+   "m": "pastille « J » retirée, bouton de nouveau proposé",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "repassée dans les J (recto)",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "Su → carte suivante nv-01 (la série continue normalement)",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "verso de nv-01 : bouton présent",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "message affiché : « Annuler » ne recouvre jamais le bouton J (aucun toucher perdu)",
+   "d": "false"
+  },
+  {
+   "ok": true,
+   "m": "verso : nv-01 passée dans les J à la touche J — identique à « Passer en révision »",
+   "d": "due 2026-12-02"
+  },
+  {
+   "ok": true,
+   "m": "verso conservé, pastille « J »",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "Pas su → carte suivante j-1",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "j-1 (déjà dans les J) : pas de bouton",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "touche J sur une carte déjà dans les J : rien n’est écrit",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "Skip → nv-00 revient (ordre de la file inchangé)",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "nv-00 garde sa pastille « J » dans la série",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "le message reste ~5 s puis disparaît",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "2ᵉ « Su » d’affilée sur nv-00 → compteur de passages ×1 (inchangé par le passage dans les J)",
+   "d": "{\"nv-00\":1}"
+  },
+  {
+   "ok": true,
+   "m": "séance : « Passer en révision » sur nv-02 → mêmes dueDate, j0Date, intervalle et état FSRS que nv-00 passée depuis l’Apprentissage",
+   "d": "due 2026-12-02 = 2026-12-02 · fsrs.due 2026-12-02 = 2026-12-02"
+  },
+  {
+   "ok": true,
+   "m": "journal : même événement (passage_revision, sans note) que la séance",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "compteur de vues : un passage dans les J ne compte pas comme une vue (comme en séance)",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "liste : bouton sur les Nouvelles (nv-02), absent sur les cartes déjà dans les J (j-1, nv-00)",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "infobulle du bouton de la vignette",
+   "d": "Passer dans les J (J0 aujourd’hui · revient demain)"
+  },
+  {
+   "ok": true,
+   "m": "ordinateur : bouton discret, visible au survol (comme l’étoile)",
+   "d": "opacité 0"
+  },
+  {
+   "ok": true,
+   "m": "une carte : nv-02 passée dans les J, message « Passée dans les J · Annuler »",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "vignette : étiquette « Nouvelle » et bouton retirés",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "« Annuler » : nv-02 exactement comme avant, bouton de retour",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "sélection de 10 cartes (dont 3 déjà dans les J) : bouton « Passer dans les J (7) »",
+   "d": "Passer dans les J (7)"
+  },
+  {
+   "ok": true,
+   "m": "7 Nouvelles passées dans les J",
+   "d": "nv-03 nv-04 nv-05 nv-06 nv-07 nv-08 nv-09"
+  },
+  {
+   "ok": true,
+   "m": "chacune identique à « Passer en révision » (dueDate, FSRS)",
+   "d": "true,true,true,true,true,true,true"
+  },
+  {
+   "ok": true,
+   "m": "les 3 cartes déjà dans les J : inchangées",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "aucune autre carte modifiée",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "putBackup avant le lot (7 cartes sauvegardées)",
+   "d": "[{\"key\":\"pre-passer-dans-les-j-1796115652344\",\"n\":7}]"
+  },
+  {
+   "ok": true,
+   "m": "journal : 7 événements ajoutés",
+   "d": "7 → 14"
+  },
+  {
+   "ok": true,
+   "m": "message exact (dit que 3 étaient déjà dans les J)",
+   "d": "7 cartes passées dans les J · 3 déjà dans les J, inchangées Annuler"
+  },
+  {
+   "ok": true,
+   "m": "sélection inchangée (10) ; plus aucune Nouvelle dedans : bouton de lot retiré",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "ordre de la liste inchangé",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "« Annuler » : les 7 cartes exactement comme avant, aucune autre touchée",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "journal : 7 entrées d’annulation",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "putBackup avant l’annulation du lot",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "bouton « Passer dans les J (7) » de retour",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "compteur de passages (×N) : inchangé par les actions du menu",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "badge « ×1 » toujours affiché sur nv-00",
+   "d": "×1"
+  },
+  {
+   "ok": true,
+   "m": "Vider la sélection : comme avant",
+   "d": ""
+  },
+  {
+   "ok": true,
+   "m": "synchro : les 15 cartes au faux cloud, aucune suppression, nv-03 remise (Nouvelle) après l’annulation",
+   "d": "15 lignes · nv-03 nouvelle=true · locale true"
+  },
+  {
+   "ok": true,
+   "m": "journal des révisions envoyé au faux cloud (canal existant, ajout seul)",
+   "d": "21 entrées"
+  }
+ ]
+}
