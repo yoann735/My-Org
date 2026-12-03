@@ -27,6 +27,8 @@ import { supabase, SYNC_ENABLED } from '../data/supabaseClient.js';
 import { deliverFile, formatOctets } from './backupExport.js';
 import { journalSuivi, lireSuivi } from '../transcription/diapos/suivi.js';
 import { journalChaine } from '../transcription/chaine.js';
+import { lireChaine, mesuresChaine } from '../transcription/engine.js';
+import { espaceAudio } from '../transcription/audioLocal.js';
 
 export const DIAGNOSTIC_SCHEMA = 'medrevise-diagnostic/1';
 
@@ -106,6 +108,7 @@ export async function construireDiagnostic() {
   } catch (e) { fileJournal = { erreur: String((e && e.message) || e) }; }
 
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return null; } })();
+  const espaceLu = await espaceAudio().catch((e) => ({ erreur: String((e && e.message) || e) }));
   return {
     schema: DIAGNOSTIC_SCHEMA,
     appareil: {
@@ -142,7 +145,15 @@ export async function construireDiagnostic() {
     /* (03/12, docs/compte-rendu-transcription-fiable.md) transcription en direct : journal horodaté de toute la chaîne
        (son, capture, WebSocket, KeepAlive, jeton, reconnexions, erreurs Deepgram, bilans de 10 s, sauvegarde) — aucun jeton */
     transcriptionChaine: (() => {
-      try { return { journal: journalChaine.map((x) => ({ ...x, t: new Date(x.t).toISOString() })) }; } catch (err) { return { erreur: String((err && err.message) || err) }; }
+      try {
+        const m = mesuresChaine();
+        return {
+          pastilles: lireChaine().pastilles,
+          mesures: { phase: m.phase, capture: m.capture, ws: m.ws, reconnexions: m.reconnexions.length, service: m.service, audio: m.audio, sauvegarde: m.sauvegarde },
+          audioLocal: espaceLu,
+          journal: journalChaine.map((x) => ({ ...x, t: new Date(x.t).toISOString() })),
+        };
+      } catch (err) { return { erreur: String((err && err.message) || err) }; }
     })(),
   };
 }

@@ -31,7 +31,7 @@
    setInterval. Seul le délai de reconnexion utilise setTimeout (≥ 1 s : peu
    affecté par le bridage de premier niveau).
    ============================================================ */
-import { demarrerCapture, SAMPLE_RATE } from './audio.js';
+import { demarrerCapture, SAMPLE_RATE, listerMicros } from './audio.js';
 import { parametresKeyterms, termesEnvoyables } from './keyterms.js';
 import {
   nouvelleSession, nouvelIdSegment, nouvelIdNote, ecrireSession, viderEcritures, ecrireMotsClesSession, marqueReprise,
@@ -40,12 +40,21 @@ import { marquerVivante, pousserMaintenant } from './synchro.js';
 import { tarifEffectif, noterDebutSession, finSessionCredits, facteurDiarisation } from './credits.js';
 import { demarrerSuivi, arreterSuivi, activerSuivi, lireSuivi, mesures as mesuresSuivi, journalSuivi, couperImagesPourBanc } from './diapos/suivi.js';
 import { pageAuTemps } from './diapos/moteur.js';
-import { noterChaine, journalChaine } from './chaine.js';
+import { noterChaine, journalChaine, calculerPastilles } from './chaine.js';
+import { demarrerPouls, arreterPouls } from './pouls.js';
+import { ouvrirEnregistrement, lireAudio, purgerAudio } from './audioLocal.js';
 
 const DUREE_BLOC = 0.1; // s
 const TAMPON_MAX_S = 120;
-const KEEPALIVE_MS = 5000;
-const BACKOFF_S = [1, 2, 5, 10];
+/* (03/12, docs/compte-rendu-transcription-fiable.md) KeepAlive toutes les 4 s dès que l'audio ne part plus ou que la salle
+   se tait (Deepgram ferme à 10 s sans audio : NET-0001) ; reconnexion IMMÉDIATE puis attentes croissantes, jamais plus de
+   10 s entre deux essais ; une ouverture de WebSocket qui traîne plus de 10 s est abandonnée et relancée. */
+const KEEPALIVE_MS = 4000;
+const BACKOFF_S = [0, 1, 2, 4, 8, 10];
+const OUVERTURE_MAX_MS = 10000;
+const JETON_FRAIS_MS = 60000; // le jeton du démarrage ne sert qu'à une connexion ouverte dans la minute
+const CAPTURE_MUETTE_MS = 2000; // aucun bloc de la capture depuis 2 s → on relance le contexte audio…
+const CAPTURE_RELANCE_MS = 5000; // …depuis 5 s → on reconstruit la capture
 const SILENCE_ALERTE_MS = 5000;
 const SEUIL_SON = 0.006; // RMS sous lequel on considère « pas de son »
 const MUET_RESEAU_MS = 15000; // aucun message de Deepgram alors qu'on envoie → connexion morte
@@ -69,6 +78,7 @@ const ETAT_INITIAL = {
   secondes: 0,
   secondesDepart: 0, // v1.3 : secondes déjà facturées avant cette reprise (crédits en direct)
   derniereFinie: null, // id de la dernière session terminée (le panneau l'affiche)
+  capture: null, // (03/12) { etat: 'ok'|'relance'|'perdue', message, source } — 'perdue' : bouton « Reprendre »
 };
 let etat = ETAT_INITIAL;
 const abonnes = new Set();
@@ -85,7 +95,6 @@ export const lireNiveau = () => ({ niveau, silencieux: etat.phase === 'live' && 
 
 /* ---------------- variables de session ---------------- */
 let capture = null;
-let generation = 0; // la capture en service ; les blocs d'une capture remplacée sont ignorés
 let ws = null;
 let connOffset = 0;
 let tampon = []; // [{ t0, pcm }]
@@ -103,6 +112,46 @@ let finalizeAttendu = null; // resolve() quand la réponse au Finalize d'arrêt 
 let fermetureVoulue = false;
 let persistee = false;
 let jetonPret = null; // jeton obtenu au démarrage, utilisé par la première connexion
+let jetonPretA = 0;
+let arretEnCours = false; // « Arrêter » touché : plus d'audio pris, la connexion peut encore revenir rejouer le trou
+/* (03/12) fiabilité */
+let enregistreur = null; // audio local de la session (audioLocal.js) : relu pour retranscrire le trou d'une coupure
+let rejeuEnCours = false; // l'audio du trou part vers Deepgram : les blocs en direct attendent leur tour dans le tampon
+let envoyeJusqua = 0; // instant de cours jusqu'où l'audio a été envoyé sur la connexion courante
+let dernierEnvoiAudio = 0;
+let wsOuvertureA = 0;
+let captureMuetteNotee = false;
+let reprisesMicro = null; // minuterie des essais de reprise du micro (débranché)
+let microDemande = null; // { deviceId } de la source micro en service (reprise automatique)
+let libelleDefaut = null; // libellé de l'entrée « par défaut » au démarrage (changement de micro détecté)
+
+/* ---------------- état de la chaîne (6 pastilles, chaine.js) ---------------- */
+const MC0 = () => ({
+  phase: 'idle', debut: 0, dernierBloc: 0, dernierSon: 0, niveau: 0, dernierAudioEnvoye: 0, dernierMessage: 0, dernierKA: 0,
+  capture: { etat: 'aucune', libelle: null, raison: null, relanceeA: 0, raisonRelance: null },
+  ws: { etat: 'closed', depuis: 0, octetsEnAttente: 0 }, reconnexions: [], enLigne: true, horsLigneDepuis: 0,
+  service: { derniereErreur: null, jetonEchecs: 0, jetonMessage: null, fatal: null },
+  confiances: [], sauvegarde: { dernierOk: 0, enAttenteDepuis: 0, dernierEchec: null }, audio: { octets: 0, secondes: 0, echec: null, codec: null },
+  rejeu: { enCours: false, secondes: 0 },
+});
+const mc = MC0();
+export const mesuresChaine = () => ({ ...mc, phase: etat.phase });
+let chaine = { pastilles: calculerPastilles({ ...MC0(), phase: 'idle' }), t: 0 };
+const abonnesChaine = new Set();
+export function abonnerChaine(fn) { abonnesChaine.add(fn); return () => abonnesChaine.delete(fn); }
+export const lireChaine = () => chaine;
+function publierChaine(now = Date.now()) {
+  const p = calculerPastilles(mesuresChaine(), now);
+  const avant = chaine.pastilles;
+  const change = Object.keys(p).some((k) => !avant[k] || avant[k].couleur !== p[k].couleur || avant[k].raison !== p[k].raison);
+  if (!change) return;
+  // le journal garde chaque changement de COULEUR (pas chaque seconde du compteur)
+  for (const k of Object.keys(p)) if (!avant[k] || avant[k].couleur !== p[k].couleur) noterChaine('pastille', { cle: k, couleur: p[k].couleur, raison: p[k].raison });
+  chaine = { pastilles: p, t: now };
+  abonnesChaine.forEach((fn) => fn());
+}
+function wsEtat(e) { if (mc.ws.etat !== e) { mc.ws.etat = e; mc.ws.depuis = Date.now(); } }
+function erreurService(texte, extra = {}) { mc.service.derniereErreur = { t: Date.now(), texte }; noterChaine('service-erreur', { texte, ...extra }); }
 /* PAGE AFFICHÉE (20/10, docs/compte-rendu-pdfreader-v3.md) : le lecteur du cours déclare une fonction qui
    rend { courseId, page, cle, doc } — la page du PDF (ou de la fiche jumelle) affichée. Chaque segment validé
    (et chaque note) enregistre celle du moment : champs `page` (n° affiché), `pageCle` (clé de la page dans le
@@ -148,12 +197,14 @@ function fermerBilan(now) {
 
 function enregistrer() {
   if (!etat.session || !persistee) return Promise.resolve();
+  if (!mc.sauvegarde.enAttenteDepuis) mc.sauvegarde.enAttenteDepuis = Date.now();
   return ecrireSession({ ...etat.session, durationS: Math.round(maintenantCours() * 10) / 10 }).then(() => { noterSauvegarde(true); }, (e) => { noterSauvegarde(false, e); });
 }
 
 let derniereSauvegardeNotee = 0;
 function noterSauvegarde(ok, e) {
   const now = Date.now();
+  if (ok) { mc.sauvegarde.dernierOk = now; mc.sauvegarde.enAttenteDepuis = 0; } else mc.sauvegarde.dernierEchec = { t: now, message: String((e && (e.message || e.name)) || e).slice(0, 120) };
   if (!ok) noterChaine('sauvegarde-echec', { message: String((e && (e.name + ': ' + e.message)) || e) });
   else if (now - derniereSauvegardeNotee > 10000) { derniereSauvegardeNotee = now; noterChaine('sauvegarde', { segments: etat.session ? etat.session.segments.length : 0 }); }
 }
@@ -188,6 +239,7 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
   /* Jeton demandé AVANT d'ouvrir le micro : une clé absente/invalide ou des crédits
      épuisés s'affichent dans la feuille de démarrage, sans rien lancer. Un simple
      échec réseau, lui, n'empêche pas de démarrer (l'audio attend dans le tampon). */
+  noterChaine('session-demarrage', { source, reprise: !!reprendre, id: session.id });
   const premier = await obtenirJeton();
   noter('jeton initial ' + (premier.ok ? 'ok' : 'échec ' + (premier.code || '')));
   if (!premier.ok && (!premier.reseau || premier.code === 'no_api')) {
@@ -196,9 +248,10 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
     return false;
   }
   jetonPret = premier.ok ? premier : null;
+  jetonPretA = Date.now();
   try {
-    const gen = ++generation;
-    capture = await demarrerCapture({ source, deviceId, onBloc: (d) => { if (gen === generation) onBloc(d); }, onFin: (raison) => { if (gen === generation) { noterChaine('capture-fin', { raison }); echec(raison, { garderSession: true }); } } });
+    capture = await ouvrirCapture({ source, deviceId });
+    microDemande = source === 'micro' ? { deviceId } : null;
     noterChaine('capture', { source, libelle: capture.libelle });
   } catch (e) {
     publier({ phase: 'error', conn: 'closed', erreur: (e && e.message) || 'Capture audio impossible.' });
@@ -214,8 +267,20 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
     marquerVivante(session.id);
   }
   dernierSon = Date.now();
+  /* (03/12) état de la chaîne, pouls (Worker), audio local de la session, libellé de l'entrée par défaut */
+  Object.assign(mc, MC0(), { debut: Date.now(), dernierSon: Date.now(), dernierBloc: Date.now(), enLigne: typeof navigator === 'undefined' || navigator.onLine !== false });
+  mc.capture = { etat: 'ok', libelle: capture.libelle, raison: null, relanceeA: 0, raisonRelance: null };
+  demarrerPouls(tic);
+  purgerAudio().then((n) => { if (n) noterChaine('audio-local-purge', { morceaux: n }); }, () => {});
+  enregistreur = null;
+  ouvrirEnregistrement(session.id, {
+    onEtat: (e) => { mc.audio = { octets: e.octets, secondes: e.secondes, echec: e.echec, codec: e.codec }; },
+    onJournal: (k, c) => noterChaine(k, c),
+  }).then((r) => { if (etat.session && etat.session.id === session.id && sessionActive()) { enregistreur = r; mc.audio.codec = r.codec; noterChaine('audio-local', { codec: r.codec }); } else r.fermer(); },
+    (e) => { mc.audio.echec = { t: Date.now(), message: String((e && e.message) || e) }; noterChaine('audio-local-echec', { message: mc.audio.echec.message }); });
+  if (source === 'micro') libelleEntreeDefaut().then((l) => { libelleDefaut = l; });
   noterDebutSession(); // crédits : solde de départ (décompte local, aucun appel réseau)
-  publier({ phase: 'live', sourceLibelle: capture.libelle });
+  publier({ phase: 'live', sourceLibelle: capture.libelle, capture: { etat: 'ok', message: null, source } });
   lancerSuivi();
   if (reprendre && ((reprendre.segments || []).length || (reprendre.notes || []).length)) {
     // la marque de la reprise (session terminée reprise, onglet rechargé, plantage) : « — reprise à 14:32 — »
@@ -273,24 +338,195 @@ function reinitialiser() {
   capture = null; ws = null; tampon = []; echantillons = 0; base = 0; couvertJusqua = 0;
   tentative = 0; dernierEnvoi = 0; dernierMessage = 0; envoisDepuisMessage = 0;
   finalizeAttendu = null; fermetureVoulue = false; persistee = false; niveau = 0;
+  rejeuEnCours = false; envoyeJusqua = 0; dernierEnvoiAudio = 0; wsOuvertureA = 0; captureMuetteNotee = false; arretEnCours = false;
+  clearTimeout(reprisesMicro); reprisesMicro = null; microDemande = null; libelleDefaut = null; jetonPret = null;
+  if (enregistreur) { enregistreur.fermer().catch(() => {}); enregistreur = null; }
+  arreterPouls();
+}
+
+/* ============================================================
+   CAPTURE : ouverture, perte, reprise (03/12)
+   ============================================================ */
+/** Ouvre une capture branchée sur le moteur (un seul pipeline pour micro, onglet et son du Mac). */
+async function ouvrirCapture({ source, deviceId = null, fluxExistant = null }) {
+  // seuls les blocs de la capture EN SERVICE comptent (une capture remplacée ou pas encore installée est ignorée)
+  const h = { c: null };
+  const c = await demarrerCapture({
+    source, deviceId, fluxExistant,
+    onBloc: (d) => { if (h.c && h.c === capture) onBloc(d); },
+    onFin: (raison) => { if (h.c && h.c === capture) surFinCapture(raison); },
+    onEvenement: (k, champs) => { if (h.c && h.c === capture) noterChaine(k, champs); },
+  });
+  h.c = c;
+  return c;
+}
+
+async function libelleEntreeDefaut() {
+  try { const l = await navigator.mediaDevices.enumerateDevices(); const d = l.find((x) => x.kind === 'audioinput' && x.deviceId === 'default'); return d ? d.label : null; } catch (e) { return null; }
+}
+
+/** La piste s'est arrêtée (partage arrêté par la barre de Chrome, micro débranché) : la session CONTINUE (connexion
+ *  gardée par KeepAlive, texte et audio enregistrés intacts). Micro : reprise automatique dès qu'une entrée répond.
+ *  Onglet : le navigateur exige un geste → message et bouton « Reprendre ». */
+function surFinCapture(raison) {
+  if (!sessionActive() || !etat.session) return;
+  const source = etat.session.source;
+  noterChaine('capture-fin', { raison, source });
+  envoyerJson({ type: 'Finalize' }); // valide les derniers mots entendus
+  if (enregistreur) enregistreur.vider().catch(() => {});
+  const ancienne = capture; capture = null;
+  if (ancienne) ancienne.arreter();
+  arreterSuivi();
+  const message = source === 'onglet'
+    ? 'Le partage de l’onglet s’est arrêté. Le texte et l’audio déjà enregistrés sont intacts. Touche « Reprendre » et choisis à nouveau l’onglet du cours.'
+    : 'Le micro ne répond plus (débranché ?). Le texte et l’audio déjà enregistrés sont intacts. La capture reprend toute seule dès qu’un micro est disponible.';
+  mc.capture = { ...mc.capture, etat: 'perdue', raison: source === 'onglet' ? 'Le partage de l’onglet s’est arrêté : touche « Reprendre ».' : 'Micro débranché : en attente d’un micro.' };
+  publier({ capture: { etat: 'perdue', message, source } });
+  publierChaine();
+  if (source === 'micro') tenterRepriseMicro('micro débranché');
+}
+
+/** Micro : essaie l'entrée choisie, puis l'entrée par défaut ; sinon réessaie toutes les 3 s (et à chaque branchement). */
+async function tenterRepriseMicro(raisonRelance) {
+  clearTimeout(reprisesMicro); reprisesMicro = null;
+  if (!sessionActive() || !etat.session || capture) return;
+  const voulu = microDemande && microDemande.deviceId;
+  for (const deviceId of [...new Set([voulu, null])]) {
+    try {
+      const c = await ouvrirCapture({ source: 'micro', deviceId });
+      if (!sessionActive() || capture) { c.arreter(); return; }
+      installerCapture(c, raisonRelance);
+      return;
+    } catch (e) { noterChaine('capture-reprise-echec', { deviceId: deviceId ? 'choisi' : 'défaut', message: String((e && e.message) || e).slice(0, 120) }); }
+  }
+  reprisesMicro = setTimeout(() => tenterRepriseMicro(raisonRelance), 3000);
+}
+
+/** Une nouvelle capture prend le relais : marque « reprise à HH:MM » si la précédente était perdue. */
+function installerCapture(c, raisonRelance) {
+  const etaitPerdue = mc.capture.etat === 'perdue';
+  capture = c;
+  captureMuetteNotee = false;
+  const now = Date.now();
+  mc.dernierBloc = now; mc.dernierSon = now; dernierSon = now;
+  mc.capture = { etat: 'ok', libelle: c.libelle, raison: null, relanceeA: now, raisonRelance };
+  noterChaine('capture-reprise', { libelle: c.libelle, raison: raisonRelance });
+  publier({ sourceLibelle: c.libelle, capture: { etat: 'ok', message: null, source: etat.session.source } });
+  if (etaitPerdue && etat.session) majSession((s) => ({ ...s, segments: [...s.segments, marqueReprise(nouvelIdSegment(), maintenantCours())] }));
+  lancerSuivi();
+  publierChaine();
+}
+
+/** Bouton « Reprendre » (geste de l'étudiant : le navigateur l'exige pour un onglet). */
+export async function reprendreCapture() {
+  if (!sessionActive() || !etat.session) return { ok: false, message: 'Aucune session en cours.' };
+  if (capture) return { ok: true };
+  const source = etat.session.source;
+  try {
+    const c = await ouvrirCapture({ source, deviceId: source === 'micro' && microDemande ? microDemande.deviceId : null });
+    if (capture) { c.arreter(); return { ok: true }; }
+    installerCapture(c, source === 'onglet' ? 'partage repris' : 'micro repris');
+    return { ok: true };
+  } catch (e) {
+    noterChaine('capture-reprise-echec', { message: String((e && e.message) || e).slice(0, 120) });
+    return { ok: false, message: (e && e.message) || 'Capture impossible.' };
+  }
+}
+
+/** Capture muette (aucun bloc) : contexte audio relancé, puis capture reconstruite — sur le même flux s'il vit encore. */
+async function relancerCapture(raison) {
+  const ancienne = capture;
+  if (!ancienne || !etat.session) return;
+  const source = etat.session.source;
+  mc.capture = { ...mc.capture, etat: 'relance', raison: 'Capture relancée : ' + raison + '.' };
+  noterChaine('capture-relance', { raison });
+  publierChaine();
+  try {
+    const vivante = ancienne.pisteVivante();
+    const c = await ouvrirCapture(vivante ? { source, fluxExistant: ancienne.flux } : { source, deviceId: microDemande ? microDemande.deviceId : null });
+    if (capture !== ancienne) { c.arreter(); return; }
+    ancienne.arreter({ garderFlux: vivante });
+    installerCapture(c, raison);
+  } catch (e) {
+    noterChaine('capture-relance-echec', { message: String((e && e.message) || e).slice(0, 120) });
+    if (capture === ancienne) { ancienne.arreter(); capture = null; surFinCapture('capture impossible à relancer'); }
+  }
+}
+
+/** Branchement / débranchement d'un périphérique : reprise du micro perdu, ou bascule si l'entrée par défaut a changé. */
+async function surChangementPeripheriques() {
+  if (!sessionActive() || !etat.session || etat.session.source !== 'micro') return;
+  noterChaine('peripheriques');
+  if (!capture) { tenterRepriseMicro('micro rebranché'); return; }
+  const voulu = microDemande && microDemande.deviceId;
+  if (voulu && voulu !== 'default') {
+    const l = await listerMicros().catch(() => []);
+    if (l.length && !l.some((m) => m.deviceId === voulu)) noterChaine('micro-choisi-absent');
+    return; // une entrée choisie explicitement : sa fin de piste déclenche la reprise
+  }
+  const nouveau = await libelleEntreeDefaut();
+  if (nouveau && libelleDefaut && nouveau !== libelleDefaut) {
+    noterChaine('micro-defaut-change', { avant: libelleDefaut, apres: nouveau });
+    libelleDefaut = nouveau;
+    const r = await changerSource({ source: 'micro', deviceId: voulu || null, raisonRelance: 'micro changé' });
+    if (!r.ok) noterChaine('micro-defaut-bascule-echec', { message: r.message });
+  } else if (nouveau) libelleDefaut = nouveau;
+}
+if (typeof navigator !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener('devicechange', () => { surChangementPeripheriques().catch(() => {}); });
+}
+
+/* ============================================================
+   LE POULS (Worker, 500 ms) : KeepAlive, chiens de garde, reconnexion, pastilles — même onglet caché
+   ============================================================ */
+let dernierTicPastilles = 0;
+function tic(now) {
+  if (!sessionActive()) return;
+  try {
+    if (reconnecterA && now >= reconnecterA) { reconnecterA = 0; connecter(); }
+    const sock = ws;
+    if (sock && sock.readyState === WebSocket.CONNECTING && wsOuvertureA && now - wsOuvertureA > OUVERTURE_MAX_MS) couper('ouverture bloquée depuis 10 s');
+    if (sock && sock.readyState === WebSocket.OPEN && ws === sock && !rejeuEnCours) {
+      // KeepAlive : l'audio ne part plus (pause, capture perdue) ou la salle se tait
+      if ((now - dernierEnvoiAudio >= KEEPALIVE_MS || now - dernierSon >= KEEPALIVE_MS) && now - mc.dernierKA >= KEEPALIVE_MS) {
+        envoyerJson({ type: 'KeepAlive' }); mc.dernierKA = now; noterChaine('keepalive'); if (bilan) bilan.ka++;
+      }
+      // chien de garde : de l'audio part, Deepgram ne répond plus
+      if (etat.phase === 'live' && now - dernierEnvoiAudio < 2000 && envoisDepuisMessage > 50 && now - dernierMessage > MUET_RESEAU_MS) couper('aucune réponse depuis 15 s');
+    }
+    // capture muette : plus aucun bloc alors que la capture est censée tourner
+    if (etat.phase !== 'stopping' && !arretEnCours && capture && mc.capture.etat === 'ok') {
+      const muet = now - mc.dernierBloc;
+      if (muet > CAPTURE_MUETTE_MS && !captureMuetteNotee) { captureMuetteNotee = true; noterChaine('capture-muette', { ms: muet, contexte: capture.etatContexte() }); capture.relancerContexte(); }
+      if (muet > CAPTURE_RELANCE_MS) relancerCapture(`aucun son capté depuis ${Math.round(muet / 1000)} s`);
+    }
+    mc.ws.octetsEnAttente = ws && ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0;
+    fermerBilan(now);
+    if (now - dernierTicPastilles >= 1000) { dernierTicPastilles = now; publierChaine(now); }
+  } catch (e) { noterChaine('erreur-pouls', { message: String((e && e.message) || e).slice(0, 200) }); }
 }
 
 /* ---------------- audio ---------------- */
 function onBloc({ pcm, rms }) {
+  try { traiterBloc(pcm, rms); } catch (e) { noterChaine('erreur-bloc', { message: String((e && e.message) || e).slice(0, 200) }); }
+}
+function traiterBloc(pcm, rms) {
+  if (arretEnCours) return;
   const now = Date.now();
-  // reconnexion cadencée AUSSI par l'audio : onglet caché depuis 5 min, Chrome ne
-  // réveille plus le setTimeout qu'une fois par minute — les blocs, eux, arrivent.
+  // reconnexion cadencée AUSSI par l'audio (en plus du pouls)
   if (reconnecterA && now >= reconnecterA) { reconnecterA = 0; connecter(); }
   fermerBilan(now);
   bilan.blocs++; bilan.rmsSomme += rms; if (rms > bilan.rmsMax) bilan.rmsMax = rms;
   niveau = Math.min(1, rms * 6);
-  if (rms > SEUIL_SON) dernierSon = now;
+  mc.dernierBloc = now; mc.niveau = niveau;
+  if (captureMuetteNotee) { captureMuetteNotee = false; noterChaine('capture-active'); }
+  if (rms > SEUIL_SON) { dernierSon = now; mc.dernierSon = now; }
   abonnesNiveau.forEach((fn) => fn());
 
   const ouvert = ws && ws.readyState === WebSocket.OPEN;
   if (etat.phase === 'paused' || etat.phase === 'stopping') {
     // horloge du KeepAlive : les blocs continuent d'arriver même onglet caché
-    if (ouvert && etat.phase === 'paused' && now - dernierEnvoi >= KEEPALIVE_MS) { envoyerJson({ type: 'KeepAlive' }); bilan.ka++; noterChaine('keepalive'); }
+    // (03/12) le KeepAlive de la pause est tenu par le pouls (Worker) : il ne dépend plus de l'arrivée des blocs
     return;
   }
   if (etat.phase !== 'live') return;
@@ -298,10 +534,12 @@ function onBloc({ pcm, rms }) {
   const t0 = maintenantCours();
   echantillons += pcm.byteLength / 2;
   tampon.push({ t0, pcm });
-  if (ouvert) {
+  if (enregistreur) enregistreur.ajouter(t0, pcm); // audio local : relu pour retranscrire le trou d'une coupure
+  if (ouvert && !rejeuEnCours) {
     ws.send(pcm);
+    envoyeJusqua = t0 + pcm.byteLength / 2 / SAMPLE_RATE;
     bilan.envoyes++;
-    dernierEnvoi = now;
+    dernierEnvoi = now; dernierEnvoiAudio = now; mc.dernierAudioEnvoye = now;
     envoisDepuisMessage++;
     /* chien de garde : wifi coupé sans que TCP le sache encore. Un gros tampon
        d'envoi juste après un REJEU est normal (on vient d'y verser la coupure) :
@@ -322,6 +560,11 @@ function onBloc({ pcm, rms }) {
 function rognerTampon() {
   while (tampon.length && tampon[0].t0 + DUREE_BLOC <= couvertJusqua - 0.5) tampon.shift();
   const max = TAMPON_MAX_S / DUREE_BLOC;
+  if (tampon.length > max && enregistreur && !mc.audio.echec) {
+    // (03/12) l'audio le plus ancien reste dans l'enregistrement local : il sera relu à la reconnexion
+    tampon.splice(0, tampon.length - max);
+    return;
+  }
   if (tampon.length > max) {
     // coupure trop longue : l'audio le plus ancien est perdu, on le dit dans le transcript
     const perdus = tampon.splice(0, tampon.length - max);
@@ -364,61 +607,112 @@ let connexionEnCours = false;
 async function connecter() {
   if (etat.phase === 'idle' || etat.phase === 'error') return;
   clearTimeout(minuteurReco); minuteurReco = null; reconnecterA = 0;
-  if (connexionEnCours) return; // horloge audio et minuteur ont pu tirer ensemble
+  if (connexionEnCours) return; // pouls, blocs audio et minuteur ont pu tirer ensemble
   connexionEnCours = true;
-  try { await connecterUneFois(); } finally { connexionEnCours = false; }
+  try { await connecterUneFois(); } catch (e) {
+    // (03/12) une erreur inattendue ne doit JAMAIS arrêter la boucle de reconnexion
+    noterChaine('erreur-connexion', { message: String((e && e.message) || e).slice(0, 200) });
+    programmerReconnexion();
+  } finally { connexionEnCours = false; }
 }
 async function connecterUneFois() {
   publier({ conn: tentative === 0 && !persistee ? 'connecting' : 'reconnecting' });
+  if (ws) return; // déjà une connexion (ouverte ou en cours d'ouverture)
+  wsEtat('connecting');
   noter('jeton…');
-  const jeton = jetonPret || await obtenirJeton();
+  // un NOUVEAU jeton à chaque connexion ; celui du démarrage seulement s'il a moins d'une minute
+  const frais = jetonPret && Date.now() - jetonPretA < JETON_FRAIS_MS;
+  const jeton = frais ? jetonPret : await obtenirJeton();
   jetonPret = null;
   noter('jeton ' + (jeton.ok ? 'ok' : 'échec ' + (jeton.code || '') + ' ' + jeton.message));
+  noterChaine('jeton', jeton.ok ? { ok: true, nouveau: !frais } : { ok: false, code: jeton.code || null, message: String(jeton.message || '').slice(0, 120) });
   if (etat.phase === 'idle' || etat.phase === 'error' || etat.phase === 'stopping') return;
   if (!jeton.ok) {
-    if (!jeton.reseau || jeton.code === 'no_api') { echec(jeton.message, { garderSession: persistee }); return; }
+    mc.service.jetonEchecs = (mc.service.jetonEchecs || 0) + 1; mc.service.jetonMessage = jeton.message;
+    if (!jeton.reseau || jeton.code === 'no_api') { mc.service.fatal = jeton.message; echec(jeton.message, { garderSession: persistee }); return; }
     publier({ erreurReseau: jeton.message });
     programmerReconnexion();
     return;
   }
+  mc.service.jetonEchecs = 0; mc.service.jetonMessage = null;
   const url = (jeton.listen_url || 'wss://api.deepgram.com/v1/listen') + '?' + PARAMS_DEEPGRAM
     + (etat.session.keyterms.length ? '&' + parametresKeyterms(etat.session.keyterms) : '')
     + (etat.session.diarize ? '&diarize=true' : ''); // intervenants (08/10) : option payante, OFF par défaut
   let sock;
-  try { sock = new WebSocket(url, ['bearer', jeton.access_token]); } catch (e) { programmerReconnexion(); return; }
+  try { sock = new WebSocket(url, ['bearer', jeton.access_token]); } catch (e) { noterChaine('ws-creation-echec', { message: String((e && e.message) || e).slice(0, 120) }); programmerReconnexion(); return; }
   sock.binaryType = 'arraybuffer';
   ws = sock;
+  wsOuvertureA = Date.now();
   noter('ws ouverture…');
   let ouvert = false;
   sock.onopen = () => {
     if (ws !== sock) return;
     ouvert = true;
     tentative = 0;
-    dernierMessage = Date.now(); envoisDepuisMessage = 0;
+    dernierMessage = Date.now(); envoisDepuisMessage = 0; mc.dernierMessage = 0;
     releveTampon = { t: Date.now(), octets: 0 };
+    wsEtat('open');
     if (!persistee) { persistee = true; enregistrer(); }
-    // REJEU : tout l'audio pas encore couvert par du texte acquis
-    const aRenvoyer = tampon.filter((b) => b.t0 + DUREE_BLOC > couvertJusqua + 1e-6);
-    connOffset = aRenvoyer.length ? aRenvoyer[0].t0 : maintenantCours();
-    aRenvoyer.forEach((b) => sock.send(b.pcm));
-    dernierEnvoi = Date.now();
     publier({ conn: 'open', erreurReseau: null });
-    noter(`ws ouvert, rejeu ${aRenvoyer.length} blocs depuis ${couvertJusqua.toFixed(1)} s`);
-    if (etat.phase === 'paused') envoyerJson({ type: 'KeepAlive' });
+    rejouer(sock).catch((e) => { noterChaine('rejeu-erreur', { message: String((e && e.message) || e).slice(0, 200) }); rejeuEnCours = false; mc.rejeu = { enCours: false, secondes: 0 }; });
   };
-  sock.onmessage = (ev) => { if (ws === sock) recevoir(ev.data); };
+  sock.onmessage = (ev) => { if (ws === sock) { try { recevoir(ev.data); } catch (e) { noterChaine('erreur-message', { message: String((e && e.message) || e).slice(0, 200) }); } } };
   sock.onerror = () => { /* suivi d'un close : traité là */ };
   sock.onclose = (ev) => {
     if (ws !== sock) return;
     ws = null;
-    noter(`ws fermé ${ev && ev.code} ${(ev && ev.reason) || ''}`, { code: ev && ev.code, ouvert });
-    if (fermetureVoulue) return;
+    rejeuEnCours = false; mc.rejeu = { enCours: false, secondes: 0 };
+    const code = ev && ev.code, raison = (ev && ev.reason) || '';
+    noter(`ws fermé ${code} ${raison}`, { code, ouvert });
+    if (fermetureVoulue) { wsEtat('closed'); return; }
+    wsEtat('reconnecting');
+    mc.reconnexions = [...mc.reconnexions.filter((t) => Date.now() - t < 600000), Date.now()];
+    if (code === 1011 && /net-?0001|did not receive audio/i.test(raison)) erreurService('Deepgram a fermé la connexion : aucun audio reçu pendant 10 s (NET-0001)', { code });
+    else if (code === 1011) erreurService('Erreur interne de Deepgram', { code, raison: raison.slice(0, 120) });
+    else if (!ouvert) erreurService('Connexion refusée par Deepgram' + (raison ? ' : ' + raison.slice(0, 80) : ' (jeton refusé ou réseau)'), { code });
     figerProvisoire();
-    if (!ouvert && ev && ev.reason && /auth|token|credit|balance|forbidden|unauthor/i.test(ev.reason)) {
-      publier({ erreurReseau: 'Deepgram a refusé la connexion : ' + ev.reason });
+    if (!ouvert && raison && /auth|token|credit|balance|forbidden|unauthor/i.test(raison)) {
+      publier({ erreurReseau: 'Deepgram a refusé la connexion : ' + raison });
     }
     if (etat.phase === 'live' || etat.phase === 'paused') programmerReconnexion();
   };
+}
+
+/** REJEU (à chaque ouverture) : tout l'audio postérieur au dernier mot VALIDÉ part d'abord — relu dans l'enregistrement
+ *  local pour la partie qui n'est plus en mémoire (coupure > 2 min) —, puis le direct reprend. Deepgram retranscrit le
+ *  trou ; ses mots arrivent dans l'ordre, avant ceux du direct : le texte se range à sa place. */
+async function rejouer(sock) {
+  rejeuEnCours = true;
+  const depuis = couvertJusqua;
+  const debutMem = tampon.length ? tampon[0].t0 : maintenantCours();
+  let locaux = [];
+  if (depuis < debutMem - 0.05) {
+    if (enregistreur && etat.session) {
+      try { await enregistreur.vider(); locaux = await lireAudio(etat.session.id, depuis, debutMem); } catch (e) { noterChaine('rejeu-local-echec', { message: String((e && e.message) || e).slice(0, 160) }); }
+    }
+    if (!locaux.length) {
+      // rien de relisible (base audio indisponible) : le trou est DIT dans le transcript, jamais caché
+      const d = depuis, f = debutMem;
+      majSession((s) => ({ ...s, segments: [...s.segments, { id: nouvelIdSegment(), t0: d, t1: f, text: 'Audio non transcrit (coupure réseau trop longue)', status: 'gap', perte: true }] }), { ecrire: false });
+      couvertJusqua = Math.max(couvertJusqua, debutMem);
+    }
+  }
+  if (ws !== sock || sock.readyState !== WebSocket.OPEN) return;
+  const debut = Math.max(couvertJusqua, depuis);
+  const memoire = tampon.filter((b) => b.t0 + DUREE_BLOC > debut + 1e-6);
+  const limite = memoire.length ? memoire[0].t0 - 1e-6 : Infinity;
+  const aRenvoyer = [...locaux.filter((b) => b.t0 + DUREE_BLOC > debut + 1e-6 && b.t0 < limite), ...memoire];
+  const secondes = aRenvoyer.reduce((s, b) => s + b.pcm.byteLength / 2 / SAMPLE_RATE, 0);
+  mc.rejeu = { enCours: secondes > 3, secondes };
+  connOffset = aRenvoyer.length ? aRenvoyer[0].t0 : maintenantCours();
+  aRenvoyer.forEach((b) => sock.send(b.pcm));
+  envoyeJusqua = aRenvoyer.length ? aRenvoyer[aRenvoyer.length - 1].t0 + aRenvoyer[aRenvoyer.length - 1].pcm.byteLength / 2 / SAMPLE_RATE : maintenantCours();
+  dernierEnvoi = Date.now(); if (aRenvoyer.length) { dernierEnvoiAudio = dernierEnvoi; mc.dernierAudioEnvoye = dernierEnvoi; }
+  rejeuEnCours = false;
+  noter(`ws ouvert, rejeu ${aRenvoyer.length} blocs depuis ${depuis.toFixed(1)} s`);
+  noterChaine('rejeu', { depuis: +depuis.toFixed(1), secondes: +secondes.toFixed(1), local: locaux.length, memoire: memoire.length });
+  if (mc.rejeu.enCours) setTimeout(() => { if (mc.rejeu.secondes === secondes) mc.rejeu = { enCours: false, secondes: 0 }; }, Math.min(20000, 2000 + secondes * 100));
+  if (etat.phase === 'paused') { envoyerJson({ type: 'KeepAlive' }); mc.dernierKA = Date.now(); }
 }
 
 function programmerReconnexion() {
@@ -428,6 +722,7 @@ function programmerReconnexion() {
   tentative++;
   noter(`reconnexion dans ${delai} s`);
   publier({ conn: 'reconnecting' });
+  wsEtat('reconnecting');
   reconnecterA = Date.now() + delai * 1000;
   minuteurReco = setTimeout(connecter, delai * 1000);
 }
@@ -438,26 +733,30 @@ function couper(raison = '') {
   if (!sock) return;
   noter('coupure : ' + raison);
   ws = null;
+  rejeuEnCours = false;
+  mc.reconnexions = [...mc.reconnexions.filter((t) => Date.now() - t < 600000), Date.now()];
   try { sock.close(4000, 'reconnexion'); } catch (e) { /* déjà fermé */ }
   figerProvisoire();
   programmerReconnexion();
 }
 
-/** Texte provisoire au moment d'une coupure → segment « incertain », gardé tel quel. */
+/** Texte provisoire au moment d'une coupure → segment « incertain ». (03/12) Il n'est plus qu'un ATTENTE : l'audio
+ *  correspondant est rejoué (couvertJusqua n'avance plus), et le segment est REMPLACÉ par les mots validés dès qu'ils
+ *  arrivent. Il ne reste « incertain » que si rien n'a pu être rejoué. */
 function figerProvisoire() {
   const p = etat.interim;
   if (!p || !p.text) return;
-  couvertJusqua = Math.max(couvertJusqua, p.t1);
   publier({ interim: null });
-  majSession((s) => ({ ...s, segments: [...s.segments, { id: p.id, t0: p.t0, t1: p.t1, text: p.text, status: 'uncertain', ...champsPage(p.t0) }] }));
+  majSession((s) => ({ ...s, segments: [...s.segments, { id: p.id, t0: p.t0, t1: p.t1, text: p.text, status: 'uncertain', provisoire: true, ...champsPage(p.t0) }] }));
 }
 
 function recevoir(data) {
-  dernierMessage = Date.now(); envoisDepuisMessage = 0;
+  dernierMessage = Date.now(); envoisDepuisMessage = 0; mc.dernierMessage = dernierMessage;
   let msg;
   try { msg = JSON.parse(data); } catch (e) { return; }
   if (msg.type === 'Error' || msg.err_code) {
     noterChaine('deepgram-erreur', { code: msg.err_code || msg.type, message: String(msg.description || msg.err_msg || '').slice(0, 200) });
+    erreurService('Erreur Deepgram : ' + String(msg.description || msg.err_msg || msg.err_code || 'inconnue').slice(0, 80));
     publier({ erreurReseau: msg.description || msg.err_msg || 'Erreur Deepgram.' });
     return;
   }
@@ -479,6 +778,11 @@ function recevoir(data) {
     const ancienCouvert = couvertJusqua;
     const fin = Math.max(couvertJusqua, t1);
     couvertJusqua = fin;
+    // qualité : confiance des mots validés (pastille « Qualité », 30 dernières secondes)
+    if (mots.length) { const n = mots.length; mc.confiances = [...mc.confiances.filter((c) => Date.now() - c.t < 60000), { t: Date.now(), n, conf: mots.reduce((x, w) => x + (Number.isFinite(w.confidence) ? w.confidence : 0), 0) / n }]; }
+    /* (03/12) un passage « incertain » (provisoire figé à une coupure) est REMPLACÉ dès que les mots validés du même
+       audio, rejoué, arrivent : il disparaît quand un final commence avant sa fin */
+    const remplaceProvisoires = (segs) => (texte ? segs.filter((x) => !(x.provisoire && x.status === 'uncertain' && x.t1 > debut - 0.05)) : segs);
     const idProvisoire = etat.interim && etat.interim.id;
     publier({ interim: null });
     /* DIARISATION (08/10) : chaque mot porte `speaker` ; un résultat final peut mêler deux
@@ -499,9 +803,9 @@ function recevoir(data) {
         text: g.mots.map((w) => w.punctuated_word || w.word).join(' '),
         status: 'final', speaker: g.speaker, ...pageIci,
       }));
-      majSession((s) => ({ ...s, segments: [...s.segments, ...nouveaux] }));
+      majSession((s) => ({ ...s, segments: [...remplaceProvisoires(s.segments), ...nouveaux] }));
     } else if (texte) {
-      majSession((s) => ({ ...s, segments: [...s.segments, { id: idProvisoire || nouvelIdSegment(), t0: Math.round(debut * 100) / 100, t1: Math.round(fin * 100) / 100, text: texte, status: 'final', ...pageIci }] }));
+      majSession((s) => ({ ...s, segments: [...remplaceProvisoires(s.segments), { id: idProvisoire || nouvelIdSegment(), t0: Math.round(debut * 100) / 100, t1: Math.round(fin * 100) / 100, text: texte, status: 'final', ...pageIci }] }));
     }
     rognerTampon();
     if (msg.from_finalize && finalizeAttendu) finalizeAttendu();
@@ -523,22 +827,34 @@ function recevoir(data) {
 export function pause() {
   if (etat.phase !== 'live') return;
   publier({ phase: 'paused' });
+  noterChaine('pause');
   envoyerJson({ type: 'Finalize' }); // valide le texte en cours avant la pause
+  if (enregistreur) enregistreur.vider().catch(() => {});
 }
 export function reprendreApresPause() {
   if (etat.phase !== 'paused') return;
-  dernierSon = Date.now();
+  dernierSon = Date.now(); mc.dernierSon = dernierSon;
+  noterChaine('reprise-apres-pause');
   publier({ phase: 'live' });
 }
 
 export async function arreter() {
   if (etat.phase !== 'live' && etat.phase !== 'paused' && etat.phase !== 'starting') return;
+  noterChaine('arret-demande', { conn: mc.ws.etat });
+  /* (03/12) arrêt pendant une reconnexion : plus aucun audio n'est pris, mais on laisse 10 s à la connexion pour revenir
+     et rejouer le trou (sinon : « Audio non transcrit (hors ligne à l'arrêt) », l'audio restant dans l'enregistrement local) */
+  arretEnCours = true;
+  if (etat.phase !== 'starting' && !(ws && ws.readyState === WebSocket.OPEN) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    const t0 = Date.now();
+    if (!reconnecterA && !ws) connecter();
+    while (Date.now() - t0 < 10000 && !(ws && ws.readyState === WebSocket.OPEN && !rejeuEnCours)) await new Promise((r) => setTimeout(r, 200));
+  }
   publier({ phase: 'stopping' });
   clearTimeout(minuteurReco);
   const sock = ws;
   if (sock && sock.readyState === WebSocket.OPEN) {
     await new Promise((resolve) => {
-      const fin = setTimeout(resolve, 3000);
+      const fin = setTimeout(resolve, mc.rejeu.enCours ? 8000 : 3000);
       finalizeAttendu = () => { clearTimeout(fin); resolve(); };
       envoyerJson({ type: 'Finalize' });
     });
@@ -575,7 +891,10 @@ export async function arreter() {
     await viderEcritures();
   }
   const id = persistee ? fini.id : null;
+  if (enregistreur) { const r = enregistreur; enregistreur = null; await r.fermer().catch(() => {}); }
+  noterChaine('session-arret', { segments: fini.segments.length, duree });
   reinitialiser();
+  arretEnCours = false;
   marquerVivante(null);
   publier({ ...ETAT_INITIAL, derniereFinie: id, courseId: fini.courseId });
   // synchro cloud : la session terminée part maintenant (conditionnelle, updated_at)
@@ -587,6 +906,9 @@ export async function arreter() {
 
 function echec(message, { garderSession = true } = {}) {
   noterChaine('echec', { message });
+  arreterPouls();
+  if (enregistreur) { enregistreur.fermer().catch(() => {}); enregistreur = null; }
+  mc.service.fatal = mc.service.fatal || message;
   clearTimeout(minuteurReco);
   fermetureVoulue = true;
   if (ws) try { ws.close(1000); } catch (e) { /* idem */ }
@@ -652,25 +974,23 @@ export function supprimerNote(id) {
  * le tampon et le WebSocket ne bougent pas, Deepgram reçoit un flux continu.
  * @returns {Promise<{ ok: boolean, message?: string }>}
  */
-export async function changerSource({ source = 'micro', deviceId = null }) {
-  if (!capture || (etat.phase !== 'live' && etat.phase !== 'paused')) return { ok: false, message: 'Aucune session en cours.' };
-  const gen = generation + 1;
+export async function changerSource({ source = 'micro', deviceId = null, raisonRelance = null }) {
+  if (!etat.session || (etat.phase !== 'live' && etat.phase !== 'paused')) return { ok: false, message: 'Aucune session en cours.' };
   let nouvelle;
   try {
-    nouvelle = await demarrerCapture({ source, deviceId, onBloc: (d) => { if (gen === generation) onBloc(d); }, onFin: (raison) => { if (gen === generation) echec(raison, { garderSession: true }); } });
+    nouvelle = await ouvrirCapture({ source, deviceId });
   } catch (e) {
     return { ok: false, message: (e && e.message) || 'Source indisponible.' };
   }
-  if (!capture) { nouvelle.arreter(); return { ok: false, message: 'La session s’est arrêtée entre-temps.' }; }
+  if (!etat.session || !sessionActive()) { nouvelle.arreter(); return { ok: false, message: 'La session s’est arrêtée entre-temps.' }; }
   const ancienne = capture;
-  generation = gen;
-  capture = nouvelle;
-  ancienne.arreter();
-  dernierSon = Date.now();
-  noter('source → ' + nouvelle.libelle);
-  publier({ sourceLibelle: nouvelle.libelle });
   majSession((s) => ({ ...s, source }));
-  lancerSuivi(); // nouvelle source : le suivi suit (onglet) ou s'arrête (micro)
+  microDemande = source === 'micro' ? { deviceId } : null;
+  if (ancienne) ancienne.arreter();
+  noter('source → ' + nouvelle.libelle);
+  installerCapture(nouvelle, raisonRelance || 'source changée');
+  if (!raisonRelance) mc.capture.relanceeA = 0; // un changement voulu n'est pas un incident
+  if (source === 'micro') libelleEntreeDefaut().then((l) => { libelleDefaut = l; });
   return { ok: true };
 }
 
@@ -678,10 +998,17 @@ export const sessionActive = () => etat.phase === 'live' || etat.phase === 'paus
 
 /* ---------------- événements de la page ---------------- */
 if (typeof window !== 'undefined') {
-  window.addEventListener('offline', () => { if (ws) couper('hors ligne'); });
+  window.addEventListener('offline', () => {
+    mc.enLigne = false; mc.horsLigneDepuis = Date.now();
+    if (sessionActive()) noterChaine('hors-ligne');
+    if (ws) couper('hors ligne');
+  });
   window.addEventListener('online', () => {
+    mc.enLigne = true;
+    if (sessionActive()) noterChaine('en-ligne');
     if ((etat.phase === 'live' || etat.phase === 'paused') && !ws) { tentative = 0; connecter(); }
   });
+  document.addEventListener('visibilitychange', () => { if (sessionActive()) noterChaine('visibilite', { etat: document.visibilityState }); });
   // fermeture / rechargement : le texte provisoire est sauvé comme « incertain »
   window.addEventListener('pagehide', () => {
     if (!sessionActive() || !etat.session || !persistee) return;
@@ -692,4 +1019,4 @@ if (typeof window !== 'undefined') {
 }
 
 /* accès de test (console, banc CDP) — sans effet sur l'app */
-if (typeof window !== 'undefined') window.__transcription = { lireEtat, lireNiveau, journal, changerSource, lireSuivi, mesuresSuivi, journalSuivi, couperImagesPourBanc, basculerSuiviDiapos, journalChaine };
+if (typeof window !== 'undefined') window.__transcription = { lireEtat, lireNiveau, journal, changerSource, lireSuivi, mesuresSuivi, journalSuivi, couperImagesPourBanc, basculerSuiviDiapos, journalChaine, lireChaine, mesuresChaine, reprendreCapture };

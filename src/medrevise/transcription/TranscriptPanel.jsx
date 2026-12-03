@@ -19,11 +19,12 @@ import { Icon } from '../../shared/Icon.jsx';
 import { IconeOutil } from '../pdf/IconesOutils.jsx';
 import { CaseACocher } from '../components/CaseACocher.jsx';
 import { ConfirmModal, ContextMenu, Modal } from '../components/ui.jsx';
-import { useNiveauAudio, useTranscription } from './useTranscription.js';
+import { useNiveauAudio, useTranscription, useChaine } from './useTranscription.js';
 import {
   demarrer, arreter, pause, reprendreApresPause, ajouterNote, modifierNote, supprimerNote,
-  changerMotsCles, changerTaille, effacerErreur, sessionActive, lireEtat, changerSource, renommerIntervenantDirect,
+  changerMotsCles, changerTaille, effacerErreur, sessionActive, lireEtat, changerSource, renommerIntervenantDirect, reprendreCapture,
 } from './engine.js';
+import { PASTILLES } from './chaine.js';
 import { listerMicros, choisirAutomatique, estVirtuel, sonderNiveau, memoriserMicroValide } from './audio.js';
 import {
   decouperTermes, fusionnerTermes, compterMots, proposerTermesDetail, regexTermes, decouperSurlignage,
@@ -821,6 +822,58 @@ function Pastille({ e }) {
   );
 }
 
+/* (03/12, docs/compte-rendu-transcription-fiable.md) ÉTAT DE LA CHAÎNE : 6 pastilles sans texte, Son · Capture · Réseau ·
+   Service · Qualité · Sauvegarde. Vert / orange / rouge (gris = rien à mesurer). Survol : infobulle ; toucher : la raison
+   en une phrase, dans une bulle sous la rangée. Chaque couleur vient d'une mesure récente (chaine.js#calculerPastilles). */
+function EtatChaine() {
+  const { pastilles } = useChaine();
+  const [ouverte, setOuverte] = useState(null);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!ouverte) return undefined;
+    const fermer = (ev) => { if (ref.current && !ref.current.contains(ev.target)) setOuverte(null); };
+    document.addEventListener('pointerdown', fermer, true);
+    return () => document.removeEventListener('pointerdown', fermer, true);
+  }, [ouverte]);
+  const choisie = ouverte && PASTILLES.find((x) => x.cle === ouverte);
+  return (
+    <span className="trx-chaine" ref={ref} role="group" aria-label="État de la chaîne de transcription">
+      {PASTILLES.map(({ cle, nom }) => {
+        const p = pastilles[cle] || { couleur: 'gris', raison: '' };
+        return (
+          <button key={cle} type="button" className={'trx-maillon ' + p.couleur + (ouverte === cle ? ' ouvert' : '')}
+            data-cle={cle} data-couleur={p.couleur} data-raison={p.raison}
+            title={`${nom} — ${p.raison}`} aria-label={`${nom} : ${p.raison}`}
+            onClick={() => setOuverte((o) => (o === cle ? null : cle))}><i /></button>
+        );
+      })}
+      {choisie && (
+        <span className={'trx-chaine-bulle ' + ((pastilles[choisie.cle] || {}).couleur || 'gris')} role="status">
+          <b>{choisie.nom}</b> {(pastilles[choisie.cle] || {}).raison}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** (03/12) partage arrêté / micro débranché : message clair et « Reprendre » (geste exigé par le navigateur) */
+function CapturePerdue({ capture }) {
+  const [enCours, setEnCours] = useState(false);
+  const [msg, setMsg] = useState(null);
+  if (!capture || capture.etat !== 'perdue') return null;
+  return (
+    <div className="trx-erreur trx-capture-perdue" role="alert">
+      <Icon name="alert" size={14} />
+      <span style={{ flex: 1 }}>{msg || capture.message}</span>
+      <button type="button" className="btn sm primary trx-reprendre-capture" disabled={enCours}
+        title={capture.source === 'onglet' ? 'Partager à nouveau l’onglet du cours' : 'Rouvrir le micro'}
+        onClick={async () => { setEnCours(true); const r = await reprendreCapture(); setEnCours(false); setMsg(r.ok ? null : r.message); }}>
+        <Icon name="play" size={12} /> Reprendre
+      </button>
+    </div>
+  );
+}
+
 function MenuCopie({ session, titre, filtre = null, onRelier = null }) {
   const [menu, setMenu] = useState(null);
   const [choixCopie, setChoixCopie] = useState(null); // filtre actif : « tous » ou « filtrés » ?
@@ -1128,6 +1181,7 @@ export function TranscriptPanel({ courseId, titre, onDemarrer, onReprendre, page
           <Pastille e={e} />
           <span className="trx-chrono tnum">{mmss(e.secondes)}</span>
           <VuMetre />
+          <EtatChaine />
           <span className="trx-ressort" style={{ flex: 1 }} />
           {e.phase === 'paused'
             ? <button type="button" className="btn sm primary" onClick={reprendreApresPause}><Icon name="play" size={12} /> Reprendre</button>
@@ -1135,6 +1189,7 @@ export function TranscriptPanel({ courseId, titre, onDemarrer, onReprendre, page
           <button type="button" className="btn sm trx-stop" onClick={() => arreter()} disabled={e.phase === 'stopping'} title="Arrêter et enregistrer la session"><span className="trx-ic-stop" /> Arrêter</button>
         </div>
         {e.erreurReseau && e.conn === 'reconnecting' && <div className="trx-info"><Icon name="refresh" size={12} /> {e.erreurReseau}</div>}
+        <CapturePerdue capture={e.capture} />
         <div className="trx-barre secondaire">
           <button type="button" className="btn sm" onClick={nouvelleNote} title="Insérer une note personnelle à l’instant présent"><Icon name="plus" size={12} /> Note</button>
           <button type="button" className={'btn sm' + (mcOuvert ? ' actif' : '')} onClick={() => setMcOuvert((v) => !v)} title="Mots-clés envoyés à Deepgram">

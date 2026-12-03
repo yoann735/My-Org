@@ -60,6 +60,25 @@
 .trx-pastille.rouge i { background: var(--crit); }
 .trx-pastille.gris i { background: var(--text-3); }
 @keyframes trx-clign { 50% { opacity: .35; } }
+/* (03/12) état de la chaîne : 6 pastilles discrètes, sans texte (Son · Capture · Réseau · Service · Qualité · Sauvegarde) */
+.trx-chaine { position: relative; display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; flex: 0 0 auto; }
+.trx-maillon { width: 15px; height: 22px; padding: 0; border: 0; background: transparent; display: inline-grid; place-items: center; cursor: pointer; border-radius: 4px; }
+.trx-maillon:hover, .trx-maillon.ouvert { background: var(--bg-2); }
+.trx-maillon:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.trx-maillon i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); opacity: .55; transition: background .25s, opacity .25s; }
+.trx-maillon.vert i { background: var(--ok); opacity: 1; }
+.trx-maillon.orange i { background: var(--warn); opacity: 1; }
+.trx-maillon.rouge i { background: var(--crit); opacity: 1; box-shadow: 0 0 0 2px color-mix(in srgb, var(--crit) 25%, transparent); }
+.trx-chaine-bulle {
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 30; width: max-content; max-width: min(280px, 80vw);
+  padding: 7px 10px; border-radius: var(--r, 8px); background: var(--card); border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / .35);
+  font-size: 12px; line-height: 1.4; color: var(--text-2); white-space: normal;
+}
+.trx-chaine-bulle b { color: var(--text); font-weight: 700; margin-right: 4px; }
+.trx-chaine-bulle.vert { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.trx-chaine-bulle.orange { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); }
+.trx-chaine-bulle.rouge { border-color: color-mix(in srgb, var(--crit) 55%, var(--border)); }
+.trx-capture-perdue .btn { flex: 0 0 auto; }
 .trx-vu { position: relative; flex: 1 1 28px; min-width: 20px; max-width: 64px; height: 4px; border-radius: 2px; background: var(--track, var(--bg-2)); overflow: hidden; }
 .trx-vu i { position: absolute; inset: 0; background: var(--ok); transform-origin: left center; transition: transform .1s linear; border-radius: 2px; }
 .trx-ic-pause { width: 9px; height: 10px; border-left: 3px solid currentColor; border-right: 3px solid currentColor; display: inline-block; }
@@ -353,3 +372,8 @@ button.trx-cc-titre:hover { color: var(--text-2); }
 .trx-relier-prog { display: flex; flex-direction: column; gap: 8px; }
 .trx-relier-barre { height: 6px; border-radius: 999px; background: var(--bg-2); overflow: hidden; border: 1px solid var(--border-2); }
 .trx-relier-barre i { display: block; height: 100%; background: var(--accent); transition: width .12s; }
+
+/* (03/12) Réglages : espace de l'audio local */
+.trx-espace-audio { display: flex; flex-direction: column; gap: 8px; }
+.trx-espace-ligne { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.trx-espace-valeur { font-size: 20px; font-weight: 700; color: var(--text); }

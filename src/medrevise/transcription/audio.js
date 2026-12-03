@@ -186,8 +186,10 @@ async function ouvrirFlux({ source, deviceId }) {
  * stoppé par la barre de Chrome).
  * @returns {Promise<{ arreter: () => void, libelle: string }>}
  */
-export async function demarrerCapture({ source = 'micro', deviceId = null, onBloc, onFin }) {
-  const flux = await ouvrirFlux({ source, deviceId });
+export async function demarrerCapture({ source = 'micro', deviceId = null, onBloc, onFin, onEvenement = null, fluxExistant = null }) {
+  /* (03/12) `fluxExistant` : reconstruire le graphe audio sur un flux DÉJÀ autorisé (capture bloquée, partage d'onglet
+     toujours actif) — sans redemander l'onglet ni le micro. `onEvenement(genre, champs)` : journal de la chaîne. */
+  const flux = fluxExistant || await ouvrirFlux({ source, deviceId });
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = new AC({ latencyHint: 'interactive' });
   let arrete = false;
@@ -210,17 +212,34 @@ export async function demarrerCapture({ source = 'micro', deviceId = null, onBlo
   const video = flux.video || null; // piste vidéo de l'onglet partagé (source « onglet » seulement)
   const surFin = () => { if (!arrete && onFin) onFin(source === 'onglet' ? 'Le partage de l’onglet s’est arrêté.' : 'Le micro s’est arrêté (débranché ?).'); };
   piste.addEventListener('ended', surFin);
+  /* (03/12) journal de la chaîne : piste muette (micro coupé par le système, interruption), contexte suspendu */
+  const ev = (k, c) => { if (!arrete && onEvenement) { try { onEvenement(k, c); } catch (e) { /* journal seulement */ } } };
+  const surMute = () => ev('piste-muette', { muted: piste.muted });
+  const surUnmute = () => ev('piste-active', { muted: piste.muted });
+  const surEtatCtx = () => ev('contexte-audio', { etat: ctx.state });
+  piste.addEventListener('mute', surMute);
+  piste.addEventListener('unmute', surUnmute);
+  ctx.addEventListener('statechange', surEtatCtx);
 
   return {
     libelle: piste.label || (source === 'onglet' ? 'Onglet Chrome' : 'Micro'),
     video,
-    arreter() {
+    flux,
+    pisteVivante: () => piste.readyState === 'live',
+    etatContexte: () => ctx.state,
+    /** contexte suspendu par le système (changement de sortie audio, veille) : on le relance */
+    relancerContexte() { if (!arrete && ctx.state !== 'running' && ctx.state !== 'closed') return ctx.resume().catch(() => {}); return Promise.resolve(); },
+    /** @param {{ garderFlux?: boolean }} o garderFlux : défait le graphe SANS arrêter les pistes (reconstruction sur le même flux) */
+    arreter({ garderFlux = false } = {}) {
       if (arrete) return;
       arrete = true;
       piste.removeEventListener('ended', surFin);
+      piste.removeEventListener('mute', surMute); piste.removeEventListener('unmute', surUnmute); ctx.removeEventListener('statechange', surEtatCtx);
       try { noeud.port.onmessage = null; entree.disconnect(); noeud.disconnect(); muet.disconnect(); } catch (e) { /* déjà déconnecté */ }
-      flux.getTracks().forEach((t) => t.stop());
-      if (video) video.stop();
+      if (!garderFlux) {
+        flux.getTracks().forEach((t) => t.stop());
+        if (video) video.stop();
+      }
       ctx.close().catch(() => {});
     },
   };

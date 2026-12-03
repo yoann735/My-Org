@@ -12,6 +12,7 @@ import { wipeAll } from '../lib/storage.js';
 import { exportBackup, formatOctets } from '../lib/backupExport.js';
 import { BoutonDiagnostic } from '../components/BoutonDiagnostic.jsx';
 import { CarteCredits } from '../transcription/Credits.jsx';
+import { EspaceAudio } from '../transcription/EspaceAudio.jsx';
 import { CarteOcrReglages } from '../ocr/PanneauOcr.jsx';
 import { reglagesFC } from '../lib/apprentissageFC.js';
 import { ReglagesFSRS } from '../components/ReglagesFSRS.jsx';
@@ -450,6 +451,7 @@ export function Reglages({ ctx }) {
         </Card>
         {/* Crédits de transcription : la MÊME carte que le panneau Transcript (v1.2) */}
         <div className="reglages-credits"><CarteCredits deplieeParDefaut /></div>
+        <Card title="Audio des transcriptions" icon="mic"><EspaceAudio /></Card>
         <CarteOcrReglages />
         <Card title="Synchronisation" icon="refresh">
           {/* (07/11) l'état de synchro UNIQUE, le même que l'en-tête (lib/etatSynchro.js) ; « N en attente » se déplie.

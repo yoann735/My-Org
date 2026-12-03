@@ -2,12 +2,13 @@
    MedRevise — TRANSCRIPTION EN DIRECT : pont React vers le moteur (engine.js).
    ============================================================ */
 import { useSyncExternalStore } from 'react';
-import { abonner, lireEtat, abonnerNiveau, lireNiveau } from './engine.js';
+import { abonner, lireEtat, abonnerNiveau, lireNiveau, abonnerChaine, lireChaine } from './engine.js';
 import { abonnementDiffere } from '../lib/gesteEnCours.js';
 
 // v1.4 : pendant un glissement du panneau, les rendus attendent la fin du geste (lib/gesteEnCours.js)
 const abonnerDiffere = abonnementDiffere(abonner);
 const abonnerNiveauDiffere = abonnementDiffere(abonnerNiveau);
+const abonnerChaineDiffere = abonnementDiffere(abonnerChaine);
 
 export function useTranscription() {
   return useSyncExternalStore(abonnerDiffere, lireEtat);
@@ -24,4 +25,9 @@ function instantane() {
 }
 export function useNiveauAudio() {
   return useSyncExternalStore(abonnerNiveauDiffere, instantane);
+}
+
+/* (03/12) état des 6 maillons de la chaîne (pastilles), recalculé chaque seconde par le pouls du moteur */
+export function useChaine() {
+  return useSyncExternalStore(abonnerChaineDiffere, lireChaine);
 }
