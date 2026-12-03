@@ -1,42 +1,50 @@
 <!-- PASSATION:DEBUT -->
 # 🔁 Passation – My Org (MedRevise)
-_Clôturée le 2026-12-03 18:54_
+_Clôturée le 2026-12-03 à 20:47_
 
 ## 🎯 Objectif
-SPA Vite + React (hub + MealWeek + MedRevise), Vercel `my-org` au push sur `main`.
-Dernier /goal (01/12) : Apprentissage — passer une Nouvelle dans les J en un geste. LIVRÉ, tous bancs verts, commité et poussé (b436fc2, 7ef1339). Aucun travail en cours.
+Hub MyOrg (MealWeek + MedRevise), SPA Vite/React déployée sur Vercel au push sur main.
+Session : /goal « transcription en direct fiable à 100 % » (aucun mot perdu, plus de relance manuelle, 6 pastilles d'état).
 
 ## ✅ Fait (vérifié)
-- (01/12) PASSER DANS LES J depuis l'Apprentissage : bouton calendrier (vignette Nouvelle à côté de l'étoile ; carte de série recto/verso, à droite), touche **J** en série, « Passer dans les J (N) » dans la barre de sélection (Nouvelles seulement, message « N cartes passées dans les J · M déjà dans les J, inchangées »), message 5 s « · Annuler » en haut, transparent aux touchers sauf « Annuler », pastille « J » en série. Code `src/medrevise/apprentissageLibre/passerDansLesJ.jsx` (+ SessionApprentissage.jsx, EcranApprentissage.jsx, fin de `src/styles/apprentissage-libre.css`). Fonction = `passerFlashcardEnRevision` (même que « Passer en révision » en séance) ; annulation = `lib/retourSeance.js` ; putBackup avant lot et annulation de lot. Banc ordi 54/54, iPad 48/48, téléphone 48/48 ; identique à une vraie séance ; MealWeek texte identique ×3 (pixel : iPad instable, l'« avant » varie seul). Compte rendu `docs/compte-rendu-apprentissage-passer-dans-les-j.md`.
-- (26/11) Suivi des diapos continu + défilement (e2b68e5, 9558035). Séances liées à l'agenda (05645be). Dates de transcript (6ce8107). Exos (00e35ac/71e9190/5c16650).
+- Livré et poussé : cd0ee6f (feat) + 7e9e95f (banc + compte rendu). Build vert, vitest 396/398 (2 échecs anciens : crayon, api emploi du temps).
+- Moteur `src/medrevise/transcription/engine.js` : horloge Worker `pouls.js` (KeepAlive 4 s, chiens de garde, reconnexion 0-1-2-4-8-10 s + nouveau jeton), rejeu de l'audio du trou depuis l'enregistrement local, provisoires remplacés par le définitif, reprise micro auto / bouton « Reprendre » si partage arrêté.
+- Audio local `audioLocal.js` (IndexedDB `medrevise-audio`, Opus 24 kb/s ≈ 11 Mo/h, purge 30 j), carte Réglages « Audio des transcriptions » (`EspaceAudio.jsx`).
+- 6 pastilles (`chaine.js` calculerPastilles, `TranscriptPanel.jsx` EtatChaine), journal de chaîne dans « Exporter un diagnostic ».
+- Banc Chrome (faux Deepgram fidèle) : coupures 5 s/30 s/2 min, jeton, erreur, micro, partage → 0 mot perdu ; avant : micro/partage = session en erreur. Vrai Deepgram 5 min + coupure 15 s : OK.
+- Compte rendu : `docs/compte-rendu-transcription-fiable.md`.
 
 ## 🚧 En cours (point d'arrêt exact)
-- Rien. Modifications non commitées : aucune (main = origin/main).
+- Tests longs arrêtés à la demande de Yoann (« arrête avec tes tests de 3 h »).
+- Modifications non commitées : aucune.
 
 ## ➡️ Prochaines étapes (dans l'ordre)
-1. Attendre le retour de Yoann sur l'essai réel de « Passer dans les J » (Mac, iPad, iPhone) ; aucun /goal en attente → lui demander le prochain chantier.
-2. Essais réels en attente : suivi continu des diapos (vrai Teams ; si souci « Exporter un diagnostic », journal `suiviDiapos`), séances liées (vrai agenda HELHa), dates de transcript, Exos.
-3. Banc diapos avec le vrai PDF d'histologie (`PDF_HISTO=… node scripts/tests-suivi-diapos/t-suivi.mjs`) — attendre le PDF.
-4. (En attente) masques IA iPad/Mac, PNG texte coloré iPhone, zoom molette SchemaEditor, CLI Vercel + migration 20261024.
+1. Attendre le retour de Yoann sur un vrai cours (pastilles, coupures, « Reprendre ») ; ne PAS relancer de bancs longs sans demande.
+2. Si demandé : onglet caché 20 min, 2 h, interface tablette/téléphone (`scripts/tests-transcription-fiable/t-interface.mjs` prêt, jamais lancé).
+3. Doute : silence 60 s donnait ≈ 90 mots « perdus » au 2e passage dans avant ET après → probablement le faux Deepgram, non prouvé.
 
 ## 🧭 Décisions prises (ne pas rediscuter)
-- Passer dans les J : un seul code (pas de logique dupliquée, scheduler intact) ; l'Apprentissage reste indépendant des J sauf ce geste ; ×N, Su/Skip, ordre et sélection inchangés.
-- Diapos : seuils SEUIL 0,50 · MARGE 0,03 · NON_RECONNU 0,50 ; STABLE_MS 1,5 s et OCR = méthode. Défilement : localStorage `medrevise.transcription.defilerDiapos` ('0' = coupée).
-- Séances liées : lien porté par le tag Début ; Délier = `agenda: null`.
+- Rejeu par renvoi au flux WebSocket (pas de transcription serveur) – plus simple, même chemin pour les 3 sources.
+- Seuils Qualité : vert ≥ 0,80, rouge < 0,65 (vrai Deepgram sur audio propre : 0,97-0,99).
+
+## 📁 Fichiers clés
+- `src/medrevise/transcription/{engine,audio,audioLocal,pouls,chaine}.js`, `TranscriptPanel.jsx`, `EspaceAudio.jsx`
+- `scripts/tests-transcription-fiable/` (gen-audio, faux-deepgram-fidele, t-scenarios, t-interface, rapport, relais-jeton)
 
 ## 🛠️ Commandes utiles
-- Build : `npm run build` · Vitest : `npx vitest run` (2 échecs préexistants : crayon ; api.test.js emploi du temps).
-- Banc passer-J : `scripts/tests-passer-dans-les-j/tout.sh` (preview_start « faux-supabase » RELANCÉ avant chaque série, « medrevise-faux-cloud » :5300, « fa-local » :5310 ; MealWeek : « mealweek-avant-passer-j » :5339 — build de 9558035 dans un scratchpad, à recréer par git archive — et « mealweek-apres-passer-j » :5340).
+- Build : `npx vite build` · Tests : `npx vitest run`
+- Banc : preview `faux-deepgram-fidele` + `medrevise-banc-fiable`, puis `SCENARIOS=coupure30 node scripts/tests-transcription-fiable/t-scenarios.mjs` (audio de test dans $TMPDIR/banc-transcription-fiable, régénérable par gen-audio.mjs 120, ~40 min).
+- Vrai Deepgram : preview `relais-jeton-deepgram` + `medrevise-banc-reel` (5308), BASE=http://localhost:5308 SCENARIOS=reel5 (coûte des crédits Deepgram).
 
 ## ⚠️ Pièges et préférences
-- Bancs Chrome : headless et JAMAIS de son (--mute-audio) ; prévenir Yoann, grouper. Ne pas modifier src/ pendant un banc.
-- Faux Supabase : garde les données d'une série → le relancer avant chaque série, sinon faux échecs.
-- Bancs diapos : relancer « faux-deepgram-diapos » entre longues séries ; faux Teams = caméra animée par Worker.
-- « sync auto » commite ET pousse tout seul. Lecteur HTML Exos : jamais allow-same-origin.
+- Yoann veut des réponses courtes et directes, pas de bancs de plusieurs heures.
+- Ne pas éditer src/ pendant un banc (Vite recharge la page). Max 5 serveurs preview.
+- `say` peut se bloquer pendant gen-audio : tuer, supprimer le wav, relancer.
 - Français, commits conventionnels, jamais de force push ; ne jamais toucher MealWeek ni src/shared.
 <!-- PASSATION:FIN -->
 
 ## Historique des clôtures
+- 2026-12-03 20:47 – /cloture : transcription fiable livrée (cd0ee6f, 7e9e95f), vrai Deepgram 5 min OK ; suite = retour de Yoann sur un vrai cours.
 - 2026-12-03 18:54 – /cloture : « Passer dans les J » depuis l'Apprentissage livré (b436fc2, 7ef1339), bancs verts 3 appareils ; suite = essai réel / prochain chantier de Yoann.
 - 2026-12-01 – /cloture : suivi des diapos continu + défilement livrés et vérifiés (e2b68e5, 9558035) ; suite = essai réel par Yoann / prochain chantier.
 - 2026-11-26 15:43 – /cloture : séances liées à l'agenda livrées (05645be, 405c0eb, poussés) ; suite = essais réels / prochain chantier de Yoann.
@@ -46,4 +54,3 @@ Dernier /goal (01/12) : Apprentissage — passer une Nouvelle dans les J en un g
 - 2026-11-25 22:04 – section Exos livrée (00e35ac/71e9190) + glisser-déposer HTML/PDF dans la feuille (5c16650), bancs verts ; pas testé avec les vrais fichiers.
 - 2026-11-25 – /goal suivi auto des diapos livré (100 % passages, 2,66 s), banc Chrome muet, poussé
 - 2026-11-24 14:13 – /goal masques IA de flashcard image (prompt, collage/.json, recalage OCR, Valider/Annuler) + correctif libération moteur OCR ; tibia/fibula 40/40 ; bancs verts 3 appareils, MealWeek identique ; poussé (dd34607). Vrai iPhone/iPad non testé.
-- 2026-11-22 – /goal PNG d'un dessin (×3, 3 fonds, partage iPhone, texte peint) + barre transcription → retour au cours ; correctif texte coloré iPhone (copie sans caméra) ; bancs verts Chrome + Safari ; poussé (7fdb0b6). Vrai iPhone non testé.
