@@ -90,11 +90,14 @@ function correlation(env, fin, n, decal) {
   if (da < n * 4 || db < n * 4) return -1; // contexte presque plat (silence) : rien à reconnaître
   return num / Math.sqrt(da * db);
 }
-function chercher(env, fin, n, de, a) {
+function chercher(env, fin, n, de, a, prefere = null) {
   let meilleur = -1, decal = null;
+  const scores = prefere == null ? null : [];
   { let sa = 0, sq = 0; for (let i = fin - n; i < fin; i++) { sa += env[i]; sq += env[i] * env[i]; } if (sq - sa * sa / n < n * 4) return { c: -1, decal: null }; }
   de = Math.max(de, -(fin - n)); a = Math.min(a, nRef - fin);
-  for (let d = de; d <= a; d++) { const c = correlation(env, fin, n, d); if (c > meilleur) { meilleur = c; decal = d; } }
+  for (let d = de; d <= a; d++) { const c = correlation(env, fin, n, d); if (scores) scores.push([d, c]); if (c > meilleur) { meilleur = c; decal = d; } }
+  // le texte du cours répète des tournures (la synthèse vocale les prononce à l'identique) : à égalité, le plus proche de l'indice
+  if (scores) for (const [d, c] of scores) if (c >= meilleur - 0.01 && Math.abs(d - prefere) < Math.abs(decal - prefere)) decal = d;
   return { c: meilleur, decal };
 }
 
@@ -136,10 +139,10 @@ function session(socket, query) {
     if (etat.decal != null) { const r = chercher(etat.env, fin, n, etat.decal - 2, etat.decal + 2); if (r.c >= SEUIL_CORR) choisi = r; }
     if (!choisi && n >= 50 && indiceGlobal != null) {
       const centre = indiceGlobal - fin;
-      const r = chercher(etat.env, fin, n, centre - 1500, centre + 300); // la reprise part d'au plus 30 s avant le dernier mot reconnu
+      const r = chercher(etat.env, fin, n, centre - 1500, centre + 3000, centre); // reprise : de 30 s avant à 60 s après le dernier mot reconnu (capture interrompue)
       if (r.c >= (n < CONTEXTE ? 0.9 : SEUIL_CORR)) choisi = r;
     }
-    if (!choisi && n >= CONTEXTE) { const r = chercher(etat.env, fin, n, -fin, nRef - fin); if (r.c >= SEUIL_CORR) choisi = r; }
+    if (!choisi && n >= CONTEXTE && indiceGlobal == null) { const r = chercher(etat.env, fin, n, -fin, nRef - fin); if (r.c >= SEUIL_CORR) choisi = r; }
     if (!choisi) return;
     const nouveau = etat.decal !== choisi.decal;
     etat.decal = choisi.decal;
@@ -224,6 +227,7 @@ const serveur = http.createServer((req, res) => {
   if (u.pathname === '/__expirer') { for (const k of jetons.keys()) jetons.set(k, 0); [...connexions].forEach((c) => c.couper()); log('PANNE jetons expirés'); return out(200, { ok: true }); }
   if (u.pathname === '/__jetons') { ttl = Number(u.searchParams.get('ttl') || 300); return out(200, { ttl }); }
   if (u.pathname === '/__grant') { grantPanneJusqua = Date.now() + Number(u.searchParams.get('panne') || 0) * 1000; return out(200, { ok: true }); }
+  if (u.pathname === '/__indice') { indiceGlobal = Math.round(Number(u.searchParams.get('t') || 0) * 50); return out(200, { indiceGlobal }); } // le banc dit où la lecture commence
   if (u.pathname === '/__confiance') { confiance = Number(u.searchParams.get('v') || 0.95); return out(200, { confiance }); }
   if (u.pathname === '/v1/auth/grant' && req.method === 'POST') {
     if (Date.now() < refusJusqua) { req.socket.destroy(); return undefined; }

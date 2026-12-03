@@ -29,7 +29,7 @@ const toucher = async (app, sel) => {
 try {
   for (const nom of choix) {
     console.log(`\n=== ${nom}`);
-    await dg('/__raz');
+    await dg('/__raz'); await dg('/__indice?t=300');
     const emul = APPAREILS[nom];
     const app = await ouvrirApp({ port: chrome.port, base: BASE, emulation: emul, debut: 300 });
     const tactile = !!(emul && emul.touch);

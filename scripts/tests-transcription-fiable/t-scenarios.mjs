@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cdp, dormir, ok, TRAVAIL, BASE, DEEPGRAM, lancerChrome } from './commun.mjs';
-import { ouvrirApp, ouvrirCours, demarrer, arreter, etat, pastilles, attendus, motsDuTranscript, comparer, reference } from './banc.mjs';
+import { ouvrirApp, ouvrirCours, demarrer, arreter, etat, pastilles, attendusDates, motsDuTranscript, comparer, reference } from './banc.mjs';
 
 const VARIANTE = process.env.VARIANTE || 'apres';
 const PORT = Number(process.env.PORT_CHROME || 9410);
@@ -48,7 +48,7 @@ export const SCENARIOS = {
 async function jouer(nom, chrome) {
   const sc = SCENARIOS[nom];
   console.log(`\n=== ${nom} — ${sc.titre} (${VARIANTE})`);
-  await dg('/__raz');
+  await dg('/__raz'); await dg(`/__indice?t=${sc.debut}`);
   const app = await ouvrirApp({ port: chrome.port, base: BASE, emulation: EMUL, debut: sc.debut });
   ok(await ouvrirCours(app), 'cours ouvert');
   ok(await demarrer(app, sc.source || 'auto'), 'session démarrée', sc.source || 'micro');
@@ -68,18 +68,20 @@ async function jouer(nom, chrome) {
   else session = await app.S(`const l=(await S.getAll('transcript_session')).filter(x=>x.kind==='session').sort((a,b)=>(b.startedAt||'').localeCompare(a.startedAt||''));return l[0]||null`);
   actif = false; await releve;
   const gum = await app.ev('({gum: window.__banc.gum, gdm: window.__banc.gdm})');
-  const att = attendus(reference(), intervalles);
+  const attD = attendusDates(reference(), intervalles);
+  const att = attD.map((m) => m.w);
   const obt = session ? motsDuTranscript(session) : [];
   const c = comparer(att, obt);
+  c.perdusDates = c.indicesPerdus.map((k) => `${attD[k].w}@${attD[k].t0}`); delete c.indicesPerdus;
   const segs = session ? session.segments : [];
   const res = {
     nom, titre: sc.titre, variante: VARIANTE, source: sc.source || 'micro', t0, t1, intervalles, enDirectAvantArret: enDirect, gum,
     comparaison: c, incertains: segs.filter((s) => s.status === 'uncertain').length, trous: segs.filter((s) => s.status === 'gap').map((s) => s.text),
-    segments: segs.length, chrono, journal,
+    segments: segs.length, segs: segs.map((s) => ({ t0: s.t0, t1: s.t1, status: s.status, reprise: !!s.reprise, text: s.text })), chrono, journal,
   };
   fs.writeFileSync(path.join(DOSSIER, `${nom}-${VARIANTE}${EMUL ? '-tablette' : ''}.json`), JSON.stringify(res));
   console.log(`   attendus ${c.attendus} · obtenus ${c.obtenus} · PERDUS ${c.perdus} · en trop ${c.enTrop} · incertains ${res.incertains} · trous ${res.trous.length} · état avant arrêt ${enDirect.phase}${enDirect.erreur ? ' (' + enDirect.erreur + ')' : ''}`);
-  if (c.perdus) console.log(`   mots perdus (début) : ${c.extraitPerdus}`);
+  if (c.perdus) console.log(`   mots perdus : ${c.perdusDates.slice(0, 20).join(' ')}`);
   app.fermer();
   return res;
 }

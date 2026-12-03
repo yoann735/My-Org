@@ -31,6 +31,10 @@ export const INJECTION = (deepgram) => `(() => {
     if (avecVideo) { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180; const g = cv.getContext('2d'); g.fillStyle = '#123'; g.fillRect(0, 0, 320, 180); const v = cv.captureStream(1).getVideoTracks()[0]; flux.addTrack(v); }
     return flux;
   };
+  // vérité du banc : un intervalle ne commence qu'au premier bloc PCM réellement remis par le worklet de l'app
+  // (avant, l'audio joue mais l'app n'a pas encore fini de monter sa chaîne : ce n'est pas un mot « perdu » par un incident)
+  const AWN = window.AudioWorkletNode;
+  if (AWN) window.AudioWorkletNode = class extends AWN { constructor(...a) { super(...a); let vu = false; this.port.addEventListener('message', () => { if (vu) return; vu = true; const c = B.captes.filter((x) => !x.confirme && x.a == null).pop(); if (c && el) { c.de = Math.max(c.de, el.currentTime - 0.15); c.confirme = true; } }); } };
   const gum0 = md.getUserMedia.bind(md);
   md.getUserMedia = async (c) => {
     if (!c || !c.audio) return gum0(c);
@@ -134,9 +138,10 @@ export async function arreter(app) {
 /* ---------------- comparaison chiffrée au texte connu ---------------- */
 const norm = (w) => w.toLocaleLowerCase('fr').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9’']/g, '').replace(/’/g, "'");
 /** mots attendus : ceux du fichier dont l'audio a été capté (intervalles), sans les mots à cheval sur un bord */
-export function attendus(reference, intervalles) {
-  return reference.mots.filter((m) => intervalles.some((iv) => m.t0 >= iv.de + 0.3 && m.t1 <= iv.a - 0.3)).map((m) => norm(m.w)).filter(Boolean);
+export function attendusDates(reference, intervalles) {
+  return reference.mots.filter((m) => intervalles.some((iv) => m.t0 >= iv.de + 0.3 && m.t1 <= iv.a - 0.3)).map((m) => ({ w: norm(m.w), t0: m.t0 })).filter((m) => m.w);
 }
+export function attendus(reference, intervalles) { return attendusDates(reference, intervalles).map((m) => m.w); }
 export function motsDuTranscript(session) {
   return (session.segments || []).filter((s) => s.status === 'final' || s.status === 'uncertain').flatMap((s) => s.text.split(/\s+/)).map(norm).filter(Boolean);
 }
@@ -159,6 +164,6 @@ export function comparer(att, obt) {
   }
   for (; i < att.length; i++) perdus.push(i);
   enTrop += obt.length - j;
-  return { attendus: att.length, obtenus: obt.length, communs, perdus: perdus.length, enTrop, extraitPerdus: perdus.slice(0, 30).map((k) => att[k]).join(' ') };
+  return { attendus: att.length, obtenus: obt.length, communs, perdus: perdus.length, enTrop, extraitPerdus: perdus.slice(0, 30).map((k) => att[k]).join(' '), indicesPerdus: perdus };
 }
 export const reference = () => JSON.parse(fs.readFileSync(path.join(TRAVAIL, 'reference.json'), 'utf8'));
