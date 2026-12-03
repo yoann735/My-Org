@@ -44,6 +44,8 @@ export const SCENARIOS = {
   } },
   // session longue : BASE=http://localhost:5308 (vrai Deepgram via relais-jeton) AVANT_S=5 APRES_S=5 DUREE_MIN=118
   deuxheures: { titre: 'Session de 2 h sans incident', debut: 1, incident: async () => { await dormir(Number(process.env.DUREE_MIN || 118) * 60000); } },
+  // essai court contre le VRAI Deepgram (BASE=http://localhost:5308) : 2 min normales, coupure réseau 15 s, 2 min
+  reel5: { titre: 'Vrai Deepgram : 5 min avec une coupure de 15 s', debut: 1200, incident: async ({ app }) => { await app.send('Network.enable'); await hors(app, true); await dormir(15000); await hors(app, false); } },
   qualite: { titre: 'Confiance basse (salle bruyante simulée)', debut: 6300, incident: async () => { await dg('/__confiance?v=0.72'); await dormir(40000); await dg('/__confiance?v=0.5'); await dormir(40000); await dg('/__confiance?v=0.95'); } },
 };
 
