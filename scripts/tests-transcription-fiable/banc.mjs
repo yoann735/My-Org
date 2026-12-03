@@ -52,7 +52,8 @@ export const INJECTION = (deepgram) => `(() => {
   B.pause = () => el && el.pause();
   B.lecture = () => el && el.play();
   B.position = () => (el ? el.currentTime : null);
-  B.intervalles = () => B.captes.map((c) => ({ de: c.de, a: c.a == null ? (el ? el.currentTime : c.de) : c.a }));
+  // seules les pistes dont l'app a réellement reçu des blocs comptent (une piste d'essai pour la permission n'est pas « captée »)
+  B.intervalles = () => B.captes.filter((c) => c.confirme).map((c) => ({ de: c.de, a: c.a == null ? (el ? el.currentTime : c.de) : c.a }));
 })();`;
 
 /** PDF de test (3 pages) pour le cours du banc */

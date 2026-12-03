@@ -97,14 +97,14 @@ function chercher(env, fin, n, de, a, prefere = null) {
   de = Math.max(de, -(fin - n)); a = Math.min(a, nRef - fin);
   for (let d = de; d <= a; d++) { const c = correlation(env, fin, n, d); if (scores) scores.push([d, c]); if (c > meilleur) { meilleur = c; decal = d; } }
   // le texte du cours répète des tournures (la synthèse vocale les prononce à l'identique) : à égalité, le plus proche de l'indice
-  if (scores) for (const [d, c] of scores) if (c >= meilleur - 0.01 && Math.abs(d - prefere) < Math.abs(decal - prefere)) decal = d;
+  if (scores) for (const [d, c] of scores) if (c >= meilleur - 0.002 && Math.abs(d - prefere) < Math.abs(decal - prefere)) decal = d;
   return { c: meilleur, decal };
 }
 
 /* ---------------- une session ---------------- */
 function session(socket, query) {
   const id = ++nConn;
-  const etat = { id, env: [], reste: Buffer.alloc(0), traitees: 0, decal: null, emis: new Set(), enCours: [], dernierInterim: 0, silence: 0, derniereActivite: Date.now(), gele: false, ferme: false, echantillons: 0, keyterms: query.getAll('keyterm') };
+  const etat = { id, env: [], reste: Buffer.alloc(0), traitees: 0, decal: null, debutCtx: 0, emis: new Set(), enCours: [], dernierInterim: 0, silence: 0, derniereActivite: Date.now(), gele: false, ferme: false, echantillons: 0, keyterms: query.getAll('keyterm') };
   connexions.add(etat);
   log(`#${id} ouverture`);
   const t = () => etat.echantillons / SR;
@@ -134,20 +134,33 @@ function session(socket, query) {
   const valider = (extra = {}) => { if (etat.enCours.length) resultat(etat.enCours, true, extra); else if (extra.from_finalize) resultat([], true, extra); etat.enCours = []; };
   const traiterFenetre = (w) => {
     const fin = (w + 1) * FEN;
-    const n = Math.min(CONTEXTE, fin);
     let choisi = null;
-    if (etat.decal != null) { const r = chercher(etat.env, fin, n, etat.decal - 2, etat.decal + 2); if (r.c >= SEUIL_CORR) choisi = r; }
-    if (!choisi && n >= 50 && indiceGlobal != null) {
+    if (etat.decal != null) {
+      // continuité : 1 s de contexte au même décalage (±2 trames). Un échec = discontinuité de l'audio reçu (capture
+      // interrompue, rejeu) : on oublie le décalage et le contexte repart de cette fenêtre.
+      const r = chercher(etat.env, fin, Math.min(50, fin - etat.debutCtx), etat.decal - 2, etat.decal + 2);
+      if (r.decal == null) return; // contexte plat (silence) : rien à décider
+      if (r.c >= SEUIL_CORR) choisi = r;
+      else {
+        // localiser la rupture (à 0,1 s près) : première fenêtre de 0,2 s qui ne colle plus à l'ancien décalage
+        let j = fin - FEN;
+        for (let k = Math.max(etat.debutCtx, fin - 75); k + 10 <= fin; k += 5) { const c = correlation(etat.env, k + 10, 10, etat.decal); if (c !== -1 && c < 0.5) { j = k; break; } }
+        etat.decal = null; etat.debutCtx = j; etat.emettreDepuis = j; return;
+      }
+    }
+    const n = Math.min(CONTEXTE, fin - etat.debutCtx);
+    if (!choisi && n >= 100 && indiceGlobal != null) {
       const centre = indiceGlobal - fin;
-      const r = chercher(etat.env, fin, n, centre - 1500, centre + 3000, centre); // reprise : de 30 s avant à 60 s après le dernier mot reconnu (capture interrompue)
-      if (r.c >= (n < CONTEXTE ? 0.9 : SEUIL_CORR)) choisi = r;
+      const r = chercher(etat.env, fin, n, centre - 1500, centre + 3000, centre); // de 30 s avant à 60 s après le dernier mot reconnu
+      if (r.c >= SEUIL_CORR) choisi = r;
     }
     if (!choisi && n >= CONTEXTE && indiceGlobal == null) { const r = chercher(etat.env, fin, n, -fin, nRef - fin); if (r.c >= SEUIL_CORR) choisi = r; }
     if (!choisi) return;
     const nouveau = etat.decal !== choisi.decal;
     etat.decal = choisi.decal;
     // trames du fichier couvertes : la fenêtre (et, au premier alignement, le contexte qui a servi)
-    const de = nouveau ? fin - n : w * FEN;
+    const de = nouveau ? Math.max(0, Math.min(fin - n, etat.emettreDepuis ?? fin - n)) : w * FEN;
+    etat.emettreDepuis = null;
     for (let k = de; k < fin; k++) {
       const kf = k + etat.decal;
       for (const i of motsParTrame.get(kf) || []) {
@@ -159,6 +172,15 @@ function session(socket, query) {
       }
     }
     indiceGlobal = fin + etat.decal;
+  };
+  // Finalize / CloseStream : comme Deepgram, tout l'audio reçu est reconnu, y compris la dernière fenêtre incomplète
+  const viderReste = () => {
+    if (etat.decal == null) return;
+    for (let k = etat.traitees * FEN; k < etat.env.length; k++) for (const i of motsParTrame.get(k + etat.decal) || []) {
+      if (etat.emis.has(i)) continue; etat.emis.add(i);
+      const m = ref.mots[i]; const s0 = Math.max(0, m.t0 - etat.decal * 0.02);
+      etat.enCours.push({ i, w: m.w, start: s0, end: Math.max(s0 + 0.05, m.t1 - etat.decal * 0.02) });
+    }
   };
   const surAudio = (data) => {
     etat.derniereActivite = Date.now();
@@ -182,8 +204,8 @@ function session(socket, query) {
     etat.derniereActivite = Date.now();
     if (msg.type === 'KeepAlive') { etat.ka = (etat.ka || 0) + 1; return; }
     if (msg.type === 'Configure') { etat.keyterms = msg.keyterms || []; return; }
-    if (msg.type === 'Finalize') { valider({ from_finalize: true }); return; }
-    if (msg.type === 'CloseStream') { valider(); envoyer({ type: 'Metadata', duration: t() }); fermer(1000, ''); }
+    if (msg.type === 'Finalize') { viderReste(); valider({ from_finalize: true }); return; }
+    if (msg.type === 'CloseStream') { viderReste(); valider(); envoyer({ type: 'Metadata', duration: t() }); fermer(1000, ''); }
   };
   const lire = lecteurTrames((op, data) => {
     if (etat.gele || etat.ferme) return;

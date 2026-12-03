@@ -387,9 +387,14 @@ function surFinCapture(raison) {
 }
 
 /** Micro : essaie l'entrée choisie, puis l'entrée par défaut ; sinon réessaie toutes les 3 s (et à chaque branchement). */
+let repriseMicroEnCours = false; // une seule tentative à la fois (fin de piste et « devicechange » arrivent ensemble)
 async function tenterRepriseMicro(raisonRelance) {
   clearTimeout(reprisesMicro); reprisesMicro = null;
-  if (!sessionActive() || !etat.session || capture) return;
+  if (!sessionActive() || !etat.session || capture || repriseMicroEnCours) return;
+  repriseMicroEnCours = true;
+  try { await essayerRepriseMicro(raisonRelance); } finally { repriseMicroEnCours = false; }
+}
+async function essayerRepriseMicro(raisonRelance) {
   const voulu = microDemande && microDemande.deviceId;
   for (const deviceId of [...new Set([voulu, null])]) {
     try {

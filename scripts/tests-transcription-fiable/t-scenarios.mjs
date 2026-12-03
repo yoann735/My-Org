@@ -42,6 +42,8 @@ export const SCENARIOS = {
     await dormir(Number(process.env.CACHE_MIN || 20) * 60000);
     autre.fermer();
   } },
+  // session longue : BASE=http://localhost:5308 (vrai Deepgram via relais-jeton) AVANT_S=5 APRES_S=5 DUREE_MIN=118
+  deuxheures: { titre: 'Session de 2 h sans incident', debut: 1, incident: async () => { await dormir(Number(process.env.DUREE_MIN || 118) * 60000); } },
   qualite: { titre: 'Confiance basse (salle bruyante simulée)', debut: 6300, incident: async () => { await dg('/__confiance?v=0.72'); await dormir(40000); await dg('/__confiance?v=0.5'); await dormir(40000); await dg('/__confiance?v=0.95'); } },
 };
 
