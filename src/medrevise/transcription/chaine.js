@@ -118,7 +118,7 @@ export function calculerPastilles(m, now = Date.now()) {
   const err = m.service.derniereErreur;
   const errRecente = err && now - err.t < SEUILS.erreurRecenteMs;
   if (m.service.fatal) out.service = P('rouge', m.service.fatal);
-  else if ((m.service.jetonEchecs || 0) >= 2) out.service = P('rouge', `Jeton refusé (${m.service.jetonEchecs} échecs de suite)${m.service.jetonMessage ? ' : ' + m.service.jetonMessage : ''}.`);
+  else if ((m.service.jetonEchecs || 0) >= 2) out.service = P('rouge', `Jeton refusé (${m.service.jetonEchecs} échecs de suite)${m.service.jetonMessage ? ' : ' + m.service.jetonMessage.replace(/[.\s]+$/, '') : ''}.`);
   else if (m.ws.etat !== 'open') out.service = errRecente ? P('orange', `${err.texte} (il y a ${duree(now - err.t)}).`) : P('gris', 'Inconnu tant que la connexion est coupée.');
   else if (m.phase === 'live' && !perdue && now - (m.dernierAudioEnvoye || 0) < 2000 && now - Math.max(m.dernierMessage || 0, m.ws.depuis || 0) >= SEUILS.muetServiceMs) {
     out.service = P('rouge', `Deepgram ne répond plus depuis ${duree(now - Math.max(m.dernierMessage || 0, m.ws.depuis || 0))}.`);
