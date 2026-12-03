@@ -40,6 +40,7 @@ import { marquerVivante, pousserMaintenant } from './synchro.js';
 import { tarifEffectif, noterDebutSession, finSessionCredits, facteurDiarisation } from './credits.js';
 import { demarrerSuivi, arreterSuivi, activerSuivi, lireSuivi, mesures as mesuresSuivi, journalSuivi, couperImagesPourBanc } from './diapos/suivi.js';
 import { pageAuTemps } from './diapos/moteur.js';
+import { noterChaine, journalChaine } from './chaine.js';
 
 const DUREE_BLOC = 0.1; // s
 const TAMPON_MAX_S = 120;
@@ -133,11 +134,28 @@ const maintenantCours = () => base + echantillons / SAMPLE_RATE;
 
 /* journal de diagnostic en mémoire (60 derniers événements réseau, jamais de jeton) */
 const journal = [];
-const noter = (m) => { journal.push(new Date().toISOString().slice(11, 23) + ' ' + m); if (journal.length > 60) journal.shift(); };
+const noter = (m, champs = {}) => { journal.push(new Date().toISOString().slice(11, 23) + ' ' + m); if (journal.length > 60) journal.shift(); noterChaine('moteur', { m, ...champs }); };
+/* bilan toutes les 10 s (journal de la chaîne) : niveau reçu, blocs, cadence des résultats, confiance */
+let bilan = null;
+function nouveauBilan(now) { return { debut: now, blocs: 0, envoyes: 0, rmsSomme: 0, rmsMax: 0, interims: 0, finals: 0, mots: 0, confSomme: 0, ka: 0 }; }
+function fermerBilan(now) {
+  if (!bilan) { bilan = nouveauBilan(now); return; }
+  if (now - bilan.debut < 10000) return;
+  const b = bilan;
+  noterChaine('bilan', { s: Math.round((now - b.debut) / 100) / 10, phase: etat.phase, ws: ws ? ws.readyState : -1, blocs: b.blocs, envoyes: b.envoyes, rmsMoy: b.blocs ? +(b.rmsSomme / b.blocs).toFixed(4) : 0, rmsMax: +b.rmsMax.toFixed(4), interims: b.interims, finals: b.finals, mots: b.mots, conf: b.mots ? +(b.confSomme / b.mots).toFixed(3) : null, ka: b.ka, attente: ws ? ws.bufferedAmount : 0, tampon: tampon.length, cours: +maintenantCours().toFixed(1), couvert: +couvertJusqua.toFixed(1), cache: typeof document !== 'undefined' ? document.visibilityState : '' });
+  bilan = nouveauBilan(now);
+}
 
 function enregistrer() {
   if (!etat.session || !persistee) return Promise.resolve();
-  return ecrireSession({ ...etat.session, durationS: Math.round(maintenantCours() * 10) / 10 }).catch(() => {});
+  return ecrireSession({ ...etat.session, durationS: Math.round(maintenantCours() * 10) / 10 }).then(() => { noterSauvegarde(true); }, (e) => { noterSauvegarde(false, e); });
+}
+
+let derniereSauvegardeNotee = 0;
+function noterSauvegarde(ok, e) {
+  const now = Date.now();
+  if (!ok) noterChaine('sauvegarde-echec', { message: String((e && (e.name + ': ' + e.message)) || e) });
+  else if (now - derniereSauvegardeNotee > 10000) { derniereSauvegardeNotee = now; noterChaine('sauvegarde', { segments: etat.session ? etat.session.segments.length : 0 }); }
 }
 
 function majSession(fn, { ecrire = true } = {}) {
@@ -180,7 +198,8 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
   jetonPret = premier.ok ? premier : null;
   try {
     const gen = ++generation;
-    capture = await demarrerCapture({ source, deviceId, onBloc: (d) => { if (gen === generation) onBloc(d); }, onFin: (raison) => { if (gen === generation) echec(raison, { garderSession: true }); } });
+    capture = await demarrerCapture({ source, deviceId, onBloc: (d) => { if (gen === generation) onBloc(d); }, onFin: (raison) => { if (gen === generation) { noterChaine('capture-fin', { raison }); echec(raison, { garderSession: true }); } } });
+    noterChaine('capture', { source, libelle: capture.libelle });
   } catch (e) {
     publier({ phase: 'error', conn: 'closed', erreur: (e && e.message) || 'Capture audio impossible.' });
     marquerVivante(null);
@@ -262,6 +281,8 @@ function onBloc({ pcm, rms }) {
   // reconnexion cadencée AUSSI par l'audio : onglet caché depuis 5 min, Chrome ne
   // réveille plus le setTimeout qu'une fois par minute — les blocs, eux, arrivent.
   if (reconnecterA && now >= reconnecterA) { reconnecterA = 0; connecter(); }
+  fermerBilan(now);
+  bilan.blocs++; bilan.rmsSomme += rms; if (rms > bilan.rmsMax) bilan.rmsMax = rms;
   niveau = Math.min(1, rms * 6);
   if (rms > SEUIL_SON) dernierSon = now;
   abonnesNiveau.forEach((fn) => fn());
@@ -269,7 +290,7 @@ function onBloc({ pcm, rms }) {
   const ouvert = ws && ws.readyState === WebSocket.OPEN;
   if (etat.phase === 'paused' || etat.phase === 'stopping') {
     // horloge du KeepAlive : les blocs continuent d'arriver même onglet caché
-    if (ouvert && etat.phase === 'paused' && now - dernierEnvoi >= KEEPALIVE_MS) envoyerJson({ type: 'KeepAlive' });
+    if (ouvert && etat.phase === 'paused' && now - dernierEnvoi >= KEEPALIVE_MS) { envoyerJson({ type: 'KeepAlive' }); bilan.ka++; noterChaine('keepalive'); }
     return;
   }
   if (etat.phase !== 'live') return;
@@ -279,6 +300,7 @@ function onBloc({ pcm, rms }) {
   tampon.push({ t0, pcm });
   if (ouvert) {
     ws.send(pcm);
+    bilan.envoyes++;
     dernierEnvoi = now;
     envoisDepuisMessage++;
     /* chien de garde : wifi coupé sans que TCP le sache encore. Un gros tampon
@@ -389,7 +411,7 @@ async function connecterUneFois() {
   sock.onclose = (ev) => {
     if (ws !== sock) return;
     ws = null;
-    noter(`ws fermé ${ev && ev.code} ${(ev && ev.reason) || ''}`);
+    noter(`ws fermé ${ev && ev.code} ${(ev && ev.reason) || ''}`, { code: ev && ev.code, ouvert });
     if (fermetureVoulue) return;
     figerProvisoire();
     if (!ouvert && ev && ev.reason && /auth|token|credit|balance|forbidden|unauthor/i.test(ev.reason)) {
@@ -435,6 +457,7 @@ function recevoir(data) {
   let msg;
   try { msg = JSON.parse(data); } catch (e) { return; }
   if (msg.type === 'Error' || msg.err_code) {
+    noterChaine('deepgram-erreur', { code: msg.err_code || msg.type, message: String(msg.description || msg.err_msg || '').slice(0, 200) });
     publier({ erreurReseau: msg.description || msg.err_msg || 'Erreur Deepgram.' });
     return;
   }
@@ -443,6 +466,7 @@ function recevoir(data) {
   if (!alt) return;
   const t0 = connOffset + (msg.start || 0);
   const t1 = t0 + (msg.duration || 0);
+  if (bilan) { if (msg.is_final) { bilan.finals++; const ws2 = alt.words || []; bilan.mots += ws2.length; ws2.forEach((w) => { bilan.confSomme += w.confidence || 0; }); } else bilan.interims++; }
   if (msg.is_final) {
     let texte = (alt.transcript || '').trim();
     let debut = t0;
@@ -562,6 +586,7 @@ export async function arreter() {
 }
 
 function echec(message, { garderSession = true } = {}) {
+  noterChaine('echec', { message });
   clearTimeout(minuteurReco);
   fermetureVoulue = true;
   if (ws) try { ws.close(1000); } catch (e) { /* idem */ }
@@ -667,4 +692,4 @@ if (typeof window !== 'undefined') {
 }
 
 /* accès de test (console, banc CDP) — sans effet sur l'app */
-if (typeof window !== 'undefined') window.__transcription = { lireEtat, lireNiveau, journal, changerSource, lireSuivi, mesuresSuivi, journalSuivi, couperImagesPourBanc, basculerSuiviDiapos };
+if (typeof window !== 'undefined') window.__transcription = { lireEtat, lireNiveau, journal, changerSource, lireSuivi, mesuresSuivi, journalSuivi, couperImagesPourBanc, basculerSuiviDiapos, journalChaine };
