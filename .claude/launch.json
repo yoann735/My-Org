@@ -415,6 +415,31 @@
         "DEEPGRAM_API_URL": "http://localhost:54426"
       },
       "port": 5308
+    },
+    {
+      "name": "mealweek-avant-export",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "preview",
+        "/private/tmp/claude-501/s/526357019148/scratchpad/avant",
+        "--port",
+        "5339",
+        "--strictPort"
+      ],
+      "port": 5339
+    },
+    {
+      "name": "mealweek-apres-export",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "preview",
+        "--port",
+        "5340",
+        "--strictPort"
+      ],
+      "port": 5340
     }
   ]
 }

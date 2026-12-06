@@ -44,6 +44,7 @@ Session : /goal « transcription en direct fiable à 100 % » (aucun mot perdu, 
 <!-- PASSATION:FIN -->
 
 ## Historique des clôtures
+- 2026-12-06 – /goal export par matière « pour Claude » livré (Bibliothèque › … › Exporter…) : ZIP par cours (flashcards.pdf/.md, images, diapo original/annoté), bancs verts ordinateur / iPad / téléphone, test IA OK, MealWeek identique — docs/compte-rendu-export-matiere.md.
 - 2026-12-03 20:47 – /cloture : transcription fiable livrée (cd0ee6f, 7e9e95f), vrai Deepgram 5 min OK ; suite = retour de Yoann sur un vrai cours.
 - 2026-12-03 18:54 – /cloture : « Passer dans les J » depuis l'Apprentissage livré (b436fc2, 7ef1339), bancs verts 3 appareils ; suite = essai réel / prochain chantier de Yoann.
 - 2026-12-01 – /cloture : suivi des diapos continu + défilement livrés et vérifiés (e2b68e5, 9558035) ; suite = essai réel par Yoann / prochain chantier.
