@@ -107,5 +107,5 @@ Molécule aspirine ; diapo 3 pages + boîte, surlignage, trait), Cours B sans di
 - Non testé sur un vrai iPhone / iPad (émulation Chrome seulement) : la feuille de partage réelle d'iOS n'est pas vérifiée.
 
 ## Commits
-- `feat(medrevise): export par matière pour Claude (cours choisis, flashcards PDF + .md + images, diapo original / annoté)`
-- `test: banc export par matière + compte rendu`
+- c151d39 `feat(medrevise): export par matière pour Claude (cours choisis, flashcards PDF + .md + images, diapo original / annoté)`
+- 0b4e91f `test: banc export par matière (ordinateur, iPad, téléphone, MealWeek) + compte rendu`
