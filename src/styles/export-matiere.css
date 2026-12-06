@@ -1,0 +1,25 @@
+/* MedRevise — fenêtre « Exporter… » d'une matière (components/ExportMatiere.jsx, 03/12) */
+.exm { display: flex; flex-direction: column; gap: 12px; }
+.exm-tete { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.exm-titre { font-weight: 600; font-size: 13.5px; color: var(--text); display: inline-flex; gap: 8px; align-items: baseline; }
+.exm-liste { display: flex; flex-direction: column; gap: 6px; max-height: min(42vh, 340px); overflow-y: auto; padding: 2px; }
+.exm-cours { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 12px;
+  border: 1px solid var(--line, rgba(255,255,255,.08)); background: var(--bg-2); color: var(--text-2); text-align: left; cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s; font: inherit; }
+.exm-cours:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.exm-cours.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg-2)); color: var(--text); }
+.exm-cours:disabled { opacity: .6; cursor: default; }
+.exm-coche { flex: none; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center;
+  border: 1.5px solid color-mix(in srgb, var(--text-2) 55%, transparent); color: var(--bg, #0b0d10); }
+.exm-cours.on .exm-coche { background: var(--accent); border-color: var(--accent); }
+.exm-nom { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.exm-meta { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.exm-n, .exm-diapo { display: inline-flex; align-items: center; gap: 4px; }
+.exm-options { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); }
+.exm-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.exm-opt-lib { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
+.exm-fait { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.exm-fait > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.exm-fait .btn { margin-left: auto; }
+@media (max-width: 520px) { .exm-opt .seg { width: 100%; } .exm-opt .seg-btn { flex: 1; } }
+@media (prefers-reduced-motion: reduce) { .exm-cours { transition: none; } }

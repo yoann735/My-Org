@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../shared/Icon.jsx';
 import { matiereMeta, FicheDndProvider, DraggableFiche, DropSlot, DropCible, DraggableMatiere, DropMatiere, trierMatieres, LigneDossierArbre, dossierDeleteTexts, etiquetteMeta, etiquetteMenuItems, ContextMenu, ConfirmModal, detectDocKind, BellButton, Modal, SplitHandle } from '../components/ui.jsx';
 import { ExportFlashcards } from '../components/ExportFlashcards.jsx';
+import { ExportMatiere } from '../components/ExportMatiere.jsx';
 import { estExportable } from '../lib/exportFlashcards.js';
 import { useTreeOpenState, trierSections, deplacerSection } from '../components/useTreeOpenState.js';
 import { useImportParDepot } from '../components/TreeFileDrop.jsx';
@@ -172,6 +173,7 @@ export function Bibliotheque({ ctx }) {
   const [matMenu, setMatMenu] = useState(null); // { x, y, matiereId }
   // (26/10) « Exporter les flashcards… » d'un cours ou d'une matière (components/ExportFlashcards.jsx) : { cartes, libelle }
   const [exportFC, setExportFC] = useState(null);
+  const [exportMat, setExportMat] = useState(null); // (03/12) « Exporter… » d'une matière : { matiere, libelle }
   const flashcardsDe = (ficheIds) => (db.questions || []).filter((q) => estExportable(q) && ficheIds.has(q.ficheId));
   const [confirmDeleteMatiere, setConfirmDeleteMatiere] = useState(null); // { matiere, fiches, dossiers, cartes }
 
@@ -983,12 +985,15 @@ export function Bibliotheque({ ctx }) {
             { label: 'Renommer', icon: 'edit', onClick: () => startRename('matiere', m.id, matiereMeta(m).label) },
             { label: 'Nouveau document', icon: 'edit', onClick: () => setNouveauDoc({ matiereId: m.id }) },
             { label: 'Nouveau dossier', icon: 'folder', onClick: () => createUnite(m.id) },
+            // (03/12, docs/compte-rendu-export-matiere.md) export « pour Claude » : cours choisis, flashcards PDF + .md + images, diapo
+            { label: 'Exporter…', icon: 'archive', onClick: () => setExportMat({ matiere: m, libelle: matiereMeta(m).label }) },
             ...(() => { const fc = flashcardsDe(new Set((db.fiches || []).filter((f) => f.matiereId === m.id).map((f) => f.id))); return fc.length ? [{ label: `Exporter les flashcards (${fc.length})…`, icon: 'archive', onClick: () => setExportFC({ cartes: fc, libelle: matiereMeta(m).label }) }] : []; })(),
             { label: 'Supprimer la matière…', icon: 'trash', danger: true, onClick: () => askDeleteMatiere(m.id) },
           ]} />
         );
       })()}
       {exportFC && <ExportFlashcards ctx={ctx} cartes={exportFC.cartes} libelle={exportFC.libelle} onFermer={() => setExportFC(null)} />}
+      {exportMat && <ExportMatiere ctx={ctx} matiere={exportMat.matiere} libelle={exportMat.libelle} onFermer={() => setExportMat(null)} />}
       {confirmDeleteMatiere && (() => {
         const c = confirmDeleteMatiere;
         const nom = matiereMeta(c.matiere).label;
