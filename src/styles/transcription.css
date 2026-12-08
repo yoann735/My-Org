@@ -377,3 +377,9 @@ button.trx-cc-titre:hover { color: var(--text-2); }
 .trx-espace-audio { display: flex; flex-direction: column; gap: 8px; }
 .trx-espace-ligne { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .trx-espace-valeur { font-size: 20px; font-weight: 700; color: var(--text); }
+
+/* Retranscrire un passage non transcrit (08/12) */
+.trx-retranscrire { display: flex; align-items: center; gap: 8px; }
+.trx-retranscrire-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.trx-retranscrire-err { color: var(--danger, #f87171); }
+.trx-retranscrire .btn { flex: none; }

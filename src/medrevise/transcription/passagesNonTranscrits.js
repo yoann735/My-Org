@@ -1,0 +1,103 @@
+/* ============================================================
+   MedRevise — PASSAGES NON TRANSCRITS (08/12/2026) : la partie PURE de retranscription.js (repérage des passages,
+   page de chaque ligne, rangement du texte). Testée : tests/retranscription.
+   ============================================================ */
+import { nouvelIdSegment } from './sessions.js';
+import { pageAuTemps } from './diapos/moteur.js';
+import { pageHistoriqueAuTemps } from './historiquePages.js';
+
+export const QUEUE_MIN_S = 90; // fin de session / avant une reprise : au-delà, de l'audio sans texte = un passage perdu
+const MIN_S = 2;
+
+const estFinal = (s) => s && s.status === 'final' && s.text;
+const r2 = (x) => Math.round(x * 100) / 100;
+
+function fusionnerPlages(l) {
+  const t = l.filter((x) => x.t1 - x.t0 > 1e-6).sort((a, b) => a.t0 - b.t0);
+  const r = [];
+  for (const x of t) { const d = r[r.length - 1]; if (d && x.t0 <= d.t1 + 0.5) d.t1 = Math.max(d.t1, x.t1); else r.push({ t0: x.t0, t1: x.t1 }); }
+  return r;
+}
+function intersecter(a, b) {
+  const r = [];
+  for (const x of a) for (const y of b) { const t0 = Math.max(x.t0, y.t0), t1 = Math.min(x.t1, y.t1); if (t1 > t0) r.push({ t0, t1 }); }
+  return fusionnerPlages(r);
+}
+function soustraire(a, b) {
+  let r = a.map((x) => ({ ...x }));
+  for (const y of b) {
+    const n = [];
+    for (const x of r) {
+      if (y.t1 <= x.t0 || y.t0 >= x.t1) { n.push(x); continue; }
+      if (y.t0 > x.t0) n.push({ t0: x.t0, t1: y.t0 });
+      if (y.t1 < x.t1) n.push({ t0: y.t1, t1: x.t1 });
+    }
+    r = n;
+  }
+  return r;
+}
+
+/** Les passages à retranscrire d'une session, limités à l'audio présent (`plages` : plagesAudio). Pur. */
+export function trousARetranscrire(session, plages) {
+  if (!session || !plages || !plages.length) return [];
+  const segs = session.segments || [];
+  const finals = segs.filter(estFinal);
+  const finAvant = (t) => finals.reduce((m, s) => (s.t0 < t - 1e-6 ? Math.max(m, Math.min(s.t1, t)) : m), 0);
+  const repriseAvant = (t) => segs.reduce((m, s) => (s.reprise && s.t0 <= t + 1e-6 ? Math.max(m, s.t0) : m), 0);
+  const debutApres = (t) => finals.reduce((m, s) => (s.t0 >= t - 1e-6 ? Math.min(m, s.t0) : m), Infinity);
+  const cands = [];
+  for (const g of segs) {
+    if (g.status === 'gap' && !g.reprise && !g.retranscrit) {
+      const a = Math.max(finAvant(g.t0), repriseAvant(g.t0));
+      cands.push({ t0: a, t1: Math.max(g.t1, a) });
+    } else if (g.status === 'uncertain') cands.push({ t0: g.t0, t1: g.t1 });
+    else if (g.reprise) {
+      const a = Math.max(finAvant(g.t0), repriseAvant(g.t0 - 1e-3));
+      if (g.t0 - a > QUEUE_MIN_S) cands.push({ t0: a, t1: g.t0 });
+    }
+  }
+  const finAudio = plages.reduce((m, p) => Math.max(m, p.t1), 0);
+  const dernier = Math.max(finAvant(Infinity), repriseAvant(Infinity));
+  if (finAudio - dernier > QUEUE_MIN_S) cands.push({ t0: dernier, t1: finAudio });
+  // un passage s'arrête au premier texte validé qui le suit (jamais retranscrire par-dessus du texte)
+  const bornes = cands.map((c) => ({ t0: c.t0, t1: Math.min(c.t1 > c.t0 ? c.t1 : c.t0, Math.max(c.t0, debutApres(c.t0 + 0.05))) }));
+  const deja = (session.retranscrit || []).filter((x) => Array.isArray(x) && x.length === 2).map(([t0, t1]) => ({ t0, t1 }));
+  return soustraire(intersecter(fusionnerPlages(bornes), plages), deja).filter((x) => x.t1 - x.t0 >= MIN_S).map((x) => ({ t0: r2(x.t0), t1: r2(x.t1) }));
+}
+
+/** la page d'une ligne dite à l'instant t : diapo reconnue (suivi auto) › page du lecteur à cet instant › page de la
+ *  dernière ligne validée avant. Pur. */
+export function pagePourTemps(session, t) {
+  const viaDiapos = session.diapos && session.diapos.length ? pageAuTemps(session.diapos)(t) : null;
+  if (viaDiapos) return { page: viaDiapos.page, pageCle: viaDiapos.pageCle, doc: 'original' };
+  const viaLecteur = session.pagesLecteur && session.pagesLecteur.length ? pageHistoriqueAuTemps(session.pagesLecteur, t) : null;
+  if (viaLecteur) return viaLecteur;
+  const avant = (session.segments || []).filter((s) => estFinal(s) && Number.isFinite(s.page) && s.t0 <= t).sort((a, b) => b.t0 - a.t0)[0];
+  return avant ? { page: avant.page, pageCle: avant.pageCle ?? null, doc: avant.doc || 'original' } : {};
+}
+
+/** Les segments d'un résultat final Deepgram (`decalage` = instant de cours du premier échantillon envoyé). Pur. */
+export function segmentsDuResultat(msg, decalage, { diarize = false } = {}) {
+  const alt = msg && msg.channel && msg.channel.alternatives && msg.channel.alternatives[0];
+  const texte = alt && (alt.transcript || '').trim();
+  if (!alt || !texte) return [];
+  const mots = alt.words || [];
+  const t0 = decalage + (msg.start || 0), t1 = t0 + (msg.duration || 0);
+  if (diarize && mots.length && mots.some((w) => w.speaker != null)) {
+    const groupes = [];
+    for (const w of mots) { const g = groupes[groupes.length - 1]; if (g && g.speaker === (w.speaker ?? null)) g.mots.push(w); else groupes.push({ speaker: w.speaker ?? null, mots: [w] }); }
+    return groupes.map((g) => ({ t0: r2(decalage + g.mots[0].start), t1: r2(decalage + g.mots[g.mots.length - 1].end), text: g.mots.map((w) => w.punctuated_word || w.word).join(' '), speaker: g.speaker }));
+  }
+  return [{ t0: r2(mots.length ? decalage + mots[0].start : t0), t1: r2(t1), text: texte }];
+}
+
+/** Range le texte retranscrit d'un passage dans la session. Pur. */
+export function fusionner(session, trou, nouveaux) {
+  const dedans = (s) => s.t0 >= trou.t0 - 0.05 && s.t1 <= trou.t1 + 0.05;
+  const gardes = (session.segments || []).filter((s) => !(dedans(s) && (s.status === 'uncertain' || (s.status === 'gap' && !s.reprise))));
+  const ajout = nouveaux.map((n) => ({ id: nouvelIdSegment(), ...n, status: 'final', retranscrit: true, ...pagePourTemps(session, n.t0) }));
+  if (!ajout.length) ajout.push({ id: nouvelIdSegment(), t0: trou.t0, t1: trou.t1, text: 'Passage retranscrit : aucune parole détectée', status: 'gap', retranscrit: true });
+  const segments = [...gardes, ...ajout].map((s, i) => [s, i]).sort((a, b) => (a[0].t0 - b[0].t0) || (a[1] - b[1])).map(([s]) => s);
+  return { ...session, segments, retranscrit: [...(session.retranscrit || []), [trou.t0, trou.t1]] };
+}
+

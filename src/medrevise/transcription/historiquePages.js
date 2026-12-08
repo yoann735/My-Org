@@ -4,8 +4,11 @@
    Un texte qui arrive en retard (rejoué après une coupure réseau) prend la page affichée
    quand il a été DIT, et non celle du retour du réseau. Pur, testé (tests/historique-pages).
    ============================================================ */
-export function creerHistoriquePages(max = 5000) {
-  let liste = []; // [{ t, page?, pageCle?, doc? }] — sans page = lecteur fermé / autre cours
+/** la page à l'instant t d'un historique rangé dans une session (`session.pagesLecteur`) : {} / null comme auTemps */
+export function pageHistoriqueAuTemps(liste, t) { return creerHistoriquePages(Infinity, (liste || []).filter((x) => Number.isFinite(x && x.t)).sort((a, b) => a.t - b.t)).auTemps(t); }
+
+export function creerHistoriquePages(max = 5000, depart = []) {
+  let liste = [...depart]; // [{ t, page?, pageCle?, doc? }] — sans page = lecteur fermé / autre cours
   return {
     noter(t, p = {}) {
       const d = liste[liste.length - 1];
@@ -21,6 +24,8 @@ export function creerHistoriquePages(max = 5000) {
       return Number.isFinite(r.page) ? { page: r.page, pageCle: r.pageCle, doc: r.doc } : {};
     },
     vider() { liste = []; },
+    /** copie (rangée dans la session : retranscription d'un passage plus tard) */
+    liste() { return liste.map((x) => ({ ...x })); },
     get taille() { return liste.length; },
   };
 }

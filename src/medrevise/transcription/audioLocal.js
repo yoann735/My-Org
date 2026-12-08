@@ -210,6 +210,24 @@ export async function lireAudio(sessionId, a, b) {
   return blocs;
 }
 
+/** (08/12) Les plages d'instants de cours dont l'audio est enregistré sur CET appareil pour une session :
+ *  [{ t0, t1 }] fusionnées (écart < 1,5 s), triées. [] si rien (autre appareil, audio purgé, base indisponible). */
+export async function plagesAudio(sessionId) {
+  let d;
+  try { d = await db(); } catch (e) { return []; }
+  const idx = d.transaction('morceaux').objectStore('morceaux').index('session_t0');
+  const brut = [];
+  await new Promise((ok, ko) => {
+    const c = idx.openCursor(IDBKeyRange.bound([sessionId, -Infinity], [sessionId, Infinity]));
+    c.onsuccess = () => { const cur = c.result; if (!cur) { ok(); return; } const m = cur.value; if (Number.isFinite(m.t0) && Number.isFinite(m.t1) && m.t1 > m.t0) brut.push({ t0: m.t0, t1: m.t1 }); cur.continue(); };
+    c.onerror = () => ko(c.error);
+  });
+  brut.sort((a, b) => a.t0 - b.t0);
+  const r = [];
+  for (const x of brut) { const d2 = r[r.length - 1]; if (d2 && x.t0 <= d2.t1 + 1.5) d2.t1 = Math.max(d2.t1, x.t1); else r.push({ ...x }); }
+  return r;
+}
+
 /** Suppression automatique de l'AUDIO de plus de 30 jours (jamais le texte). @returns nombre de morceaux supprimés */
 export async function purgerAudio(jours = CONSERVATION_JOURS) {
   const limite = Date.now() - jours * 86400000;

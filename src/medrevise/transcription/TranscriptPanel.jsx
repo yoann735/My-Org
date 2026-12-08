@@ -44,6 +44,7 @@ import { actualiserCredits, tarifEffectif, fmtUsd, SURCOUT_DIARISATION_H } from 
 import { CarteCredits } from './Credits.jsx';
 import { LigneSuiviDiapos, FenetreRelier } from './diapos/SuiviDiapos.jsx';
 import { aDesDiapos } from './diapos/repartition.js';
+import { passagesDeSession, retranscrireSession } from './retranscription.js';
 import '../../styles/transcription.css';
 
 const CLE_CHOIX = 'medrevise.transcription.source.choix'; // 'auto' | 'onglet' | deviceId (05/10)
@@ -966,6 +967,57 @@ function EditeurMotsCles({ termes, onChange, onFermer }) {
 
 /* résumé de session : « Cette session : 1 h 48 ≈ 0,52 $ » (calcul local : durée ×
    tarif effectif connu à la fin de la session — voir engine.js#arreter) */
+/* RETRANSCRIRE (08/12, docs/compte-rendu-retranscription.md) : une session terminée dont un passage n'a pas été
+   transcrit (coupure réseau jusqu'à « Arrêter », onglet fermé hors ligne…) alors que son audio est enregistré sur CET
+   appareil : un bandeau le dit, « Retranscrire » renvoie cet audio à Deepgram et range le texte à sa place. */
+function BandeauRetranscrire({ session, onFait }) {
+  const [trous, setTrous] = useState(null);
+  const [prog, setProg] = useState(null);
+  const [erreur, setErreur] = useState(null);
+  const ctrl = useRef(null);
+  useEffect(() => {
+    let vivant = true;
+    passagesDeSession(session).then((t) => { if (vivant) setTrous(t); }, () => { if (vivant) setTrous([]); });
+    return () => { vivant = false; };
+  }, [session.id, session.updatedAt, session.endedAt]);
+  useEffect(() => () => { if (ctrl.current) ctrl.current.abort(); }, []);
+  if (!trous || !trous.length) return null;
+  const total = trous.reduce((s, x) => s + (x.t1 - x.t0), 0);
+  const occupe = !!prog;
+  const lancer = async () => {
+    if (occupe) return;
+    setErreur(null); setProg({ fait: 0, total });
+    ctrl.current = new AbortController();
+    try {
+      const s = await retranscrireSession(session.id, { onProgres: setProg, signal: ctrl.current.signal });
+      setTrous(await passagesDeSession(s).catch(() => []));
+      onFait(s);
+    } catch (e) {
+      if (!(e && e.name === 'RetranscriptionAnnulee')) setErreur((e && e.message) || String(e));
+      const s = await lireSession(session.id).catch(() => null); // les passages déjà faits sont enregistrés
+      if (s) onFait(s);
+    } finally { ctrl.current = null; setProg(null); }
+  };
+  const actif = sessionActive();
+  return (
+    <div className="trx-info trx-retranscrire" role="status" data-retranscrire={trous.length}>
+      <Icon name="alert" size={12} />
+      <span className="trx-retranscrire-txt">
+        {occupe
+          ? `Retranscription… ${dureeLisible(prog.fait)} / ${dureeLisible(prog.total)}`
+          : `${trous.length > 1 ? `${trous.length} passages non transcrits` : 'Passage non transcrit'} (${trous.map((x) => mmss(x.t0)).join(', ')} · ${dureeLisible(total)}) — l’audio est sur cet appareil.`}
+        {erreur && <span className="trx-retranscrire-err"> {erreur}</span>}
+      </span>
+      {occupe
+        ? <button type="button" className="btn sm" data-act="annuler-retranscription" onClick={() => ctrl.current && ctrl.current.abort()} title="Arrêter la retranscription (les passages déjà faits sont gardés)">Annuler</button>
+        : <button type="button" className="btn sm primary" data-act="retranscrire" disabled={actif} onClick={lancer}
+            title={actif ? 'Une transcription est en cours : réessaie après l’arrêt' : 'Renvoyer l’audio enregistré à Deepgram : le texte se range à sa place, sur la bonne page'}>
+            <Icon name="mic" size={12} /> Retranscrire
+          </button>}
+    </div>
+  );
+}
+
 function ResumeCout({ session }) {
   if (!session || !session.endedAt) return null;
   const cout = session.coutUsd != null ? session.coutUsd : ((session.durationS || 0) / 3600) * tarifEffectif();
@@ -1255,6 +1307,7 @@ export function TranscriptPanel({ courseId, titre, onDemarrer, onReprendre, page
           <button type="button" className="icon-btn sm" onClick={() => setPlein((v) => !v)} title={plein ? 'Quitter le plein écran (Échap)' : 'Plein écran'}><Icon name={plein ? 'x' : 'maximize'} size={13} /></button>
         </div>
         <ResumeCout session={lecture} />
+        {lecture.endedAt && !(sessionActive() && lireEtat().session && lireEtat().session.id === lecture.id) && <BandeauRetranscrire session={lecture} onFait={(s) => { setLecture(s); recharger(); rafraichirSessionsPages(courseId); }} />}
         {avecIntervenants(lecture) && <FiltreIntervenants session={lecture} filtre={filtre} setFiltre={setFiltre} onRenommer={ouvrirRenommage} />}
         <ListeTranscript lignes={lignesSession(lecture).filter((l) => passeFiltre(l, filtre) && passePage(l))} keyterms={lecture.keyterms || []} taille={taille} live={false} plein={plein}
           noms={avecIntervenants(lecture) ? (n) => nomIntervenant(lecture, n) : null} onRenommer={avecIntervenants(lecture) ? ouvrirRenommage : null}

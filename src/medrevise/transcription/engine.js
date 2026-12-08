@@ -211,7 +211,10 @@ function fermerBilan(now) {
 function enregistrer() {
   if (!etat.session || !persistee) return Promise.resolve();
   if (!mc.sauvegarde.enAttenteDepuis) mc.sauvegarde.enAttenteDepuis = Date.now();
-  return ecrireSession({ ...etat.session, durationS: Math.round(maintenantCours() * 10) / 10 }).then(() => { noterSauvegarde(true); }, (e) => { noterSauvegarde(false, e); });
+  // (08/12) l'historique des pages du lecteur est rangé dans la session (retranscription d'un passage plus tard)
+  const pagesAvant = (etat.session.pagesLecteur || []).filter((x) => x.t < base - 1e-6);
+  const pagesLecteurS = pagesLecteur.taille ? [...pagesAvant, ...pagesLecteur.liste()] : etat.session.pagesLecteur;
+  return ecrireSession({ ...etat.session, durationS: Math.round(maintenantCours() * 10) / 10, ...(pagesLecteurS ? { pagesLecteur: pagesLecteurS } : {}) }).then(() => { noterSauvegarde(true); }, (e) => { noterSauvegarde(false, e); });
 }
 
 let derniereSauvegardeNotee = 0;
@@ -608,7 +611,7 @@ function envoyerJson(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(obj)); dernierEnvoi = Date.now(); }
 }
 
-async function obtenirJeton() {
+export async function obtenirJeton() {
   let r;
   try {
     r = await fetch('/api/deepgram-token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(10000) });
