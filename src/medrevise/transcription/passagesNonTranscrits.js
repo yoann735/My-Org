@@ -94,7 +94,19 @@ export function segmentsDuResultat(msg, decalage, { diarize = false } = {}) {
 /** Range le texte retranscrit d'un passage dans la session. Pur. */
 export function fusionner(session, trou, nouveaux) {
   const dedans = (s) => s.t0 >= trou.t0 - 0.05 && s.t1 <= trou.t1 + 0.05;
-  const gardes = (session.segments || []).filter((s) => !(dedans(s) && (s.status === 'uncertain' || (s.status === 'gap' && !s.reprise))));
+  /* le passage peut n'être qu'un MORCEAU d'un long trou (retranscription par morceaux de 5 min) : un trou marqué qui
+     déborde est rogné à ce qui reste hors du morceau (repris au morceau suivant) ; un texte incertain est remplacé si
+     son milieu tombe dans le morceau */
+  const gardes = [];
+  for (const s of session.segments || []) {
+    if (s.status === 'uncertain' && (dedans(s) || ((s.t0 + s.t1) / 2 >= trou.t0 && (s.t0 + s.t1) / 2 < trou.t1))) continue;
+    if (s.status === 'gap' && !s.reprise && !s.retranscrit && s.t1 > trou.t0 && s.t0 < trou.t1) {
+      if (s.t0 < trou.t0 - 0.05) gardes.push({ ...s, t1: trou.t0 });
+      if (s.t1 > trou.t1 + 0.05) gardes.push({ ...s, id: s.t0 < trou.t0 - 0.05 ? nouvelIdSegment() : s.id, t0: trou.t1 });
+      continue;
+    }
+    gardes.push(s);
+  }
   const ajout = nouveaux.map((n) => ({ id: nouvelIdSegment(), ...n, status: 'final', retranscrit: true, ...pagePourTemps(session, n.t0) }));
   if (!ajout.length) ajout.push({ id: nouvelIdSegment(), t0: trou.t0, t1: trou.t1, text: 'Passage retranscrit : aucune parole détectée', status: 'gap', retranscrit: true });
   const segments = [...gardes, ...ajout].map((s, i) => [s, i]).sort((a, b) => (a[0].t0 - b[0].t0) || (a[1] - b[1])).map(([s]) => s);
