@@ -89,7 +89,9 @@ async function transcrirePassage(session, trou, { onSecondes, onCouvert, signal 
     }
     if (erreur) throw new Error(erreur);
     // tout le passage doit avoir été traité (sinon rien n'est rangé : il reste proposé, on pourra réessayer)
-    if (couvert < trou.t1 - trou.t0 - 3) throw new Error(`Deepgram n’a rendu que ${Math.round(couvert)} s sur ${Math.round(trou.t1 - trou.t0)} s : réessaie.`);
+    // (un silence final peut rester sans résultat : seul un manque net — > 15 s et > 10 % — est refusé)
+    const manque = trou.t1 - trou.t0 - couvert;
+    if (manque > 15 && manque > 0.1 * (trou.t1 - trou.t0)) throw new Error(`Deepgram n’a rendu que ${Math.round(couvert)} s sur ${Math.round(trou.t1 - trou.t0)} s : réessaie.`);
   } finally { fermer(); }
   return segments;
 }
@@ -97,7 +99,10 @@ async function transcrirePassage(session, trou, { onSecondes, onCouvert, signal 
 /** Les passages à retranscrire d'une session (lecture de l'audio de cet appareil). */
 export async function passagesDeSession(session) {
   if (!session || !session.endedAt) return [];
-  return trousARetranscrire(session, await plagesAudio(session.id));
+  // la fin du dernier morceau est estimée (+ 10 s) : bornée à la durée de la session
+  const fin = Number.isFinite(session.durationS) && session.durationS > 0 ? session.durationS : Infinity;
+  const plages = (await plagesAudio(session.id)).map((p) => ({ t0: p.t0, t1: Math.min(p.t1, fin) })).filter((p) => p.t1 > p.t0);
+  return trousARetranscrire(session, plages);
 }
 
 /**

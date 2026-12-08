@@ -211,21 +211,33 @@ export async function lireAudio(sessionId, a, b) {
 }
 
 /** (08/12) Les plages d'instants de cours dont l'audio est enregistré sur CET appareil pour une session :
- *  [{ t0, t1 }] fusionnées (écart < 1,5 s), triées. [] si rien (autre appareil, audio purgé, base indisponible). */
+ *  [{ t0, t1 }] fusionnées, triées. Lecture des CLÉS seulement (pas de l'audio) : fin d'un morceau ≈ début du suivant,
+ *  ou + 10 s pour le dernier. [] si rien (autre appareil, audio purgé, base indisponible). */
 export async function plagesAudio(sessionId) {
   let d;
   try { d = await db(); } catch (e) { return []; }
   const idx = d.transaction('morceaux').objectStore('morceaux').index('session_t0');
-  const brut = [];
+  const t0s = [];
   await new Promise((ok, ko) => {
-    const c = idx.openCursor(IDBKeyRange.bound([sessionId, -Infinity], [sessionId, Infinity]));
-    c.onsuccess = () => { const cur = c.result; if (!cur) { ok(); return; } const m = cur.value; if (Number.isFinite(m.t0) && Number.isFinite(m.t1) && m.t1 > m.t0) brut.push({ t0: m.t0, t1: m.t1 }); cur.continue(); };
+    const c = idx.openKeyCursor(IDBKeyRange.bound([sessionId, -Infinity], [sessionId, Infinity]));
+    c.onsuccess = () => { const cur = c.result; if (!cur) { ok(); return; } const t = cur.key[1]; if (Number.isFinite(t)) t0s.push(t); cur.continue(); };
     c.onerror = () => ko(c.error);
   });
-  brut.sort((a, b) => a.t0 - b.t0);
+  t0s.sort((a, b) => a - b);
   const r = [];
-  for (const x of brut) { const d2 = r[r.length - 1]; if (d2 && x.t0 <= d2.t1 + 1.5) d2.t1 = Math.max(d2.t1, x.t1); else r.push({ ...x }); }
+  t0s.forEach((t, i) => {
+    const t1 = i + 1 < t0s.length ? Math.min(t0s[i + 1], t + MORCEAU_S) : t + MORCEAU_S;
+    const der = r[r.length - 1];
+    if (der && t <= der.t1 + 1.5) der.t1 = Math.max(der.t1, t1); else r.push({ t0: t, t1 });
+  });
   return r;
+}
+/** (08/12) les sessions qui ont de l'audio sur CET appareil : Set des sessionId */
+export async function sessionsAvecAudio() {
+  try {
+    const d = await db();
+    return new Set((await req(d.transaction('sessions').objectStore('sessions').getAllKeys())) || []);
+  } catch (e) { return new Set(); }
 }
 
 /** Suppression automatique de l'AUDIO de plus de 30 jours (jamais le texte). @returns nombre de morceaux supprimés */

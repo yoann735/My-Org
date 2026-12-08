@@ -20,6 +20,7 @@ import { ImportAnatomieVisuel } from './ImportAnatomieVisuel.jsx';
 import { ImportRattrapage } from './ImportRattrapage.jsx';
 import { SelecteurCalendrier, CalendrierEcole } from '../components/EmploiDuTemps.jsx';
 import { useModeCalendrier } from '../lib/emploiDuTemps.js';
+import { ARetranscrire } from '../transcription/ARetranscrire.jsx';
 
 const TYPE_LABEL = { qcm: 'QCM', flashcard: 'flashcards', feynman: 'Feynman' };
 const fmtShort = (iso) => { const d = new Date(iso + 'T00:00:00'); return `${d.getDate()} ${d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}`; };
@@ -60,7 +61,12 @@ export function Dashboard({ ctx }) {
          deux grilles séparées qui ne garantissaient pas un alignement pixel-parfait. */}
       <div className="dash-grid">
         <div className="dash-grid-col">
-          {modeCal === 'ecole' ? (
+          {modeCal === 'retranscrire' ? (
+            <Card title="Cours à retranscrire" icon="mic" className="edt-carte"
+              action={<span className="edt-tete"><SelecteurCalendrier mode={modeCal} onMode={setModeCal} /></span>}>
+              <ARetranscrire ctx={ctx} />
+            </Card>
+          ) : modeCal === 'ecole' ? (
             <Card title="Emploi du temps — École" icon="calendar" className="edt-carte"
               action={<span className="edt-tete"><SelecteurCalendrier mode={modeCal} onMode={setModeCal} /></span>}>
               <CalendrierEcole ctx={ctx} />

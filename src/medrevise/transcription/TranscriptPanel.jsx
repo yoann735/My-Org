@@ -44,7 +44,8 @@ import { actualiserCredits, tarifEffectif, fmtUsd, SURCOUT_DIARISATION_H } from 
 import { CarteCredits } from './Credits.jsx';
 import { LigneSuiviDiapos, FenetreRelier } from './diapos/SuiviDiapos.jsx';
 import { aDesDiapos } from './diapos/repartition.js';
-import { passagesDeSession, retranscrireSession } from './retranscription.js';
+import { passagesDeSession } from './retranscription.js';
+import { useFileRetranscription, ajouterALaFile, annulerFile } from './fileRetranscription.js';
 import '../../styles/transcription.css';
 
 const CLE_CHOIX = 'medrevise.transcription.source.choix'; // 'auto' | 'onglet' | deviceId (05/10)
@@ -482,9 +483,13 @@ function LigneNote({ l, onNote, onSuppr, focus, lecture, onPage }) {
 }
 
 /** Liste défilante avec auto-défilement « collé en bas » et reprise. */
-const VIRTUEL_DES = 150; // lignes
-const MARGE_VIRTUELLE = 800; // px rendus au-dessus et au-dessous de la zone visible
-function ListeTranscript({ lignes, keyterms, taille, live, onNote, onSupprNote, focusNoteId, plein, noms = null, onRenommer = null, onPage = null, vide = null }) {
+/* (08/12) remonter vite dans le transcript en direct (iPad : défilement au doigt avec inertie) faisait voir des zones VIDES : la
+   fenêtre rendue (± 800 px, recalculée tous les 266 px) ne suivait pas. Rendu complet jusqu'à 400 lignes, fenêtre ± 2400 px
+   recalculée tous les 150 px. */
+const VIRTUEL_DES = 400; // lignes
+const MARGE_VIRTUELLE = 2400; // px rendus au-dessus et au-dessous de la zone visible
+const PAS_VUE = 150; // px : la fenêtre rendue suit le défilement à ce pas
+export function ListeTranscript({ lignes, keyterms, taille, live, onNote, onSupprNote, focusNoteId, plein, noms = null, onRenommer = null, onPage = null, vide = null }) {
   const ref = useRef(null);
   // en direct : collé en bas ; une session passée s'ouvre en haut, pour la relire
   const enBasRef = useRef(live);
@@ -512,7 +517,8 @@ function ListeTranscript({ lignes, keyterms, taille, live, onNote, onSupprNote, 
   if (virtuel) {
     const H = lignes.map((l) => hauteurs.current.get(l.id) || est);
     const total = H.reduce((a, b) => a + b, 0);
-    const st = enBasRef.current ? Math.max(0, total - vue.h) : vue.haut;
+    // position RÉELLE lue à chaque rendu (en direct, la liste se redessine à chaque mot : la fenêtre ne peut plus être en retard)
+    const st = enBasRef.current ? Math.max(0, total - vue.h) : (ref.current ? ref.current.scrollTop : vue.haut);
     let acc = 0, i = 0;
     while (i < H.length && acc + H[i] < st - MARGE_VIRTUELLE) { acc += H[i]; i += 1; }
     debut = i; cale1 = acc;
@@ -537,15 +543,18 @@ function ListeTranscript({ lignes, keyterms, taille, live, onNote, onSupprNote, 
     if (change) setVersion((v) => v + 1);
   });
   const rafVue = useRef(null);
+  /* (08/12) la fenêtre rendue suit le défilement DÈS l'événement scroll (avant : au prochain requestAnimationFrame — que le
+     navigateur peut retarder, iPad au doigt notamment : on voyait une zone vide en remontant vite) */
   const suivreVue = () => {
-    if (!virtuel || rafVue.current) return;
-    rafVue.current = requestAnimationFrame(() => {
-      rafVue.current = null;
-      const el = ref.current;
-      if (!el) return;
-      const v = vueRef.current;
-      if (Math.abs(el.scrollTop - v.haut) > MARGE_VIRTUELLE / 3 || Math.abs(el.clientHeight - v.h) > 4) setVue({ haut: el.scrollTop, h: el.clientHeight });
-    });
+    if (!virtuel) return;
+    const el = ref.current;
+    if (!el) return;
+    const v = vueRef.current;
+    if (Math.abs(el.scrollTop - v.haut) > PAS_VUE || Math.abs(el.clientHeight - v.h) > 4) {
+      const nv = { haut: el.scrollTop, h: el.clientHeight };
+      vueRef.current = nv;
+      setVue(nv);
+    }
   };
   useEffect(() => () => { if (rafVue.current) cancelAnimationFrame(rafVue.current); }, []);
 
@@ -972,46 +981,35 @@ function EditeurMotsCles({ termes, onChange, onFermer }) {
    appareil : un bandeau le dit, « Retranscrire » renvoie cet audio à Deepgram et range le texte à sa place. */
 function BandeauRetranscrire({ session, onFait }) {
   const [trous, setTrous] = useState(null);
-  const [prog, setProg] = useState(null);
-  const [erreur, setErreur] = useState(null);
-  const ctrl = useRef(null);
+  const f = useFileRetranscription();
+  const enCours = f.enCours === session.id;
+  const enAttente = f.attente.includes(session.id);
+  const erreur = f.erreurs[session.id] || null;
   useEffect(() => {
     let vivant = true;
     passagesDeSession(session).then((t) => { if (vivant) setTrous(t); }, () => { if (vivant) setTrous([]); });
     return () => { vivant = false; };
   }, [session.id, session.updatedAt, session.endedAt]);
-  useEffect(() => () => { if (ctrl.current) ctrl.current.abort(); }, []);
-  if (!trous || !trous.length) return null;
+  // la file a fini cette session (ici ou depuis l'Accueil) : on la relit
+  const fait = f.faits.includes(session.id);
+  useEffect(() => { if (fait || erreur) lireSession(session.id).then((s) => { if (s) onFait(s); }).catch(() => {}); }, [fait, erreur]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!trous || (!trous.length && !enCours)) return null;
   const total = trous.reduce((s, x) => s + (x.t1 - x.t0), 0);
-  const occupe = !!prog;
-  const lancer = async () => {
-    if (occupe) return;
-    setErreur(null); setProg({ fait: 0, total });
-    ctrl.current = new AbortController();
-    try {
-      const s = await retranscrireSession(session.id, { onProgres: setProg, signal: ctrl.current.signal });
-      setTrous(await passagesDeSession(s).catch(() => []));
-      onFait(s);
-    } catch (e) {
-      if (!(e && e.name === 'RetranscriptionAnnulee')) setErreur((e && e.message) || String(e));
-      const s = await lireSession(session.id).catch(() => null); // les passages déjà faits sont enregistrés
-      if (s) onFait(s);
-    } finally { ctrl.current = null; setProg(null); }
-  };
-  const actif = sessionActive();
+  const p = enCours && f.progres;
   return (
     <div className="trx-info trx-retranscrire" role="status" data-retranscrire={trous.length}>
       <Icon name="alert" size={12} />
       <span className="trx-retranscrire-txt">
-        {occupe
-          ? `Retranscription… ${dureeLisible(prog.fait)} / ${dureeLisible(prog.total)}`
-          : `${trous.length > 1 ? `${trous.length} passages non transcrits` : 'Passage non transcrit'} (${trous.map((x) => mmss(x.t0)).join(', ')} · ${dureeLisible(total)}) — l’audio est sur cet appareil.`}
-        {erreur && <span className="trx-retranscrire-err"> {erreur}</span>}
+        {enCours
+          ? `Retranscription… ${dureeLisible((p && p.fait) || 0)} / ${dureeLisible((p && p.total) || total)} — tu peux continuer ailleurs dans l’app.`
+          : enAttente ? 'En attente de retranscription (file de l’Accueil)…'
+            : `${trous.length > 1 ? `${trous.length} passages non transcrits` : 'Passage non transcrit'} (${trous.map((x) => mmss(x.t0)).join(', ')} · ${dureeLisible(total)}) — l’audio est sur cet appareil.`}
+        {erreur && !enCours && !enAttente && <span className="trx-retranscrire-err"> {erreur}</span>}
       </span>
-      {occupe
-        ? <button type="button" className="btn sm" data-act="annuler-retranscription" onClick={() => ctrl.current && ctrl.current.abort()} title="Arrêter la retranscription (les passages déjà faits sont gardés)">Annuler</button>
-        : <button type="button" className="btn sm primary" data-act="retranscrire" disabled={actif} onClick={lancer}
-            title={actif ? 'Une transcription est en cours : réessaie après l’arrêt' : 'Renvoyer l’audio enregistré à Deepgram : le texte se range à sa place, sur la bonne page'}>
+      {enCours || enAttente
+        ? <button type="button" className="btn sm" data-act="annuler-retranscription" onClick={annulerFile} title="Arrêter la retranscription (les passages déjà faits sont gardés)">Annuler</button>
+        : <button type="button" className="btn sm primary" data-act="retranscrire" onClick={() => ajouterALaFile([session.id])}
+            title="Renvoyer l’audio enregistré à Deepgram : le texte se range à sa place, sur la bonne page">
             <Icon name="mic" size={12} /> Retranscrire
           </button>}
     </div>

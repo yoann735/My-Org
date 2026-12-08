@@ -69,8 +69,10 @@ export function SelecteurCalendrier({ mode, onMode }) {
         <button type="button" role="tab" aria-selected={mode === 'j'} className={'seg-btn' + (mode === 'j' ? ' active' : '')} onClick={() => onMode('j')}>Mes J</button>
         <button type="button" role="tab" aria-selected={mode === 'ecole'} className={'seg-btn' + (mode === 'ecole' ? ' active' : '')}
           title={nonConfigure ? 'Emploi du temps non configuré' : 'Emploi du temps HELHa (Hyperplanning)'} onClick={() => onMode('ecole')}>École</button>
+        <button type="button" role="tab" aria-selected={mode === 'retranscrire'} className={'seg-btn' + (mode === 'retranscrire' ? ' active' : '')}
+          title="Les cours dont un passage n’a pas été transcrit (coupure réseau) : tout retranscrire en un clic" onClick={() => onMode('retranscrire')}>À retranscrire</button>
       </div>
-      {nonConfigure && <span className="edt-non-config" role="status">Emploi du temps non configuré</span>}
+      {nonConfigure && mode !== 'retranscrire' && <span className="edt-non-config" role="status">Emploi du temps non configuré</span>}
     </div>
   );
 }

@@ -154,7 +154,9 @@ function session(socket, query) {
       const r = chercher(etat.env, fin, n, centre - 1500, centre + 3000, centre); // de 30 s avant à 60 s après le dernier mot reconnu
       if (r.c >= SEUIL_CORR) choisi = r;
     }
-    if (!choisi && n >= CONTEXTE && indiceGlobal == null) { const r = chercher(etat.env, fin, n, -fin, nRef - fin); if (r.c >= SEUIL_CORR) choisi = r; }
+    // (08/12) nouvelle connexion qui ne commence pas près du dernier mot reconnu (RETRANSCRIPTION d'un passage plus ancien) :
+    // recherche dans tout le fichier, comme pour la première connexion — seulement tant qu'elle n'est pas encore calée
+    if (!choisi && n >= CONTEXTE && (indiceGlobal == null || etat.decal == null)) { const r = chercher(etat.env, fin, n, -fin, nRef - fin, indiceGlobal != null ? indiceGlobal - fin : null); if (r.c >= SEUIL_CORR) choisi = r; }
     if (!choisi) return;
     const nouveau = etat.decal !== choisi.decal;
     etat.decal = choisi.decal;

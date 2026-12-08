@@ -46,8 +46,10 @@ export function useEmploiDuTemps() { return useSyncExternalStore(abonner, lireEt
 
 /* ---------- mode du calendrier de l'Accueil (« Mes J » | « École »), par appareil ---------- */
 const abonnesMode = new Set();
-export const lireMode = () => (lire(CLE_MODE, 'j') === 'ecole' ? 'ecole' : 'j');
-export function ecrireMode(m) { ecrire(CLE_MODE, m === 'ecole' ? 'ecole' : 'j'); abonnesMode.forEach((f) => f()); }
+// (08/12) + « À retranscrire » (transcription/ARetranscrire.jsx)
+const MODES = ['j', 'ecole', 'retranscrire'];
+export const lireMode = () => { const m = lire(CLE_MODE, 'j'); return MODES.includes(m) ? m : 'j'; };
+export function ecrireMode(m) { ecrire(CLE_MODE, MODES.includes(m) ? m : 'j'); abonnesMode.forEach((f) => f()); }
 export function useModeCalendrier() {
   const mode = useSyncExternalStore((f) => { abonnesMode.add(f); return () => abonnesMode.delete(f); }, lireMode, lireMode);
   return [mode, ecrireMode];

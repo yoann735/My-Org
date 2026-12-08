@@ -66,6 +66,7 @@ import { useMediaQuery } from '../shared/hooks/useMediaQuery.js';
 import { useHorsImpression } from './lib/tablette.js';
 import { MobileApp } from './mobile/MobileApp.jsx';
 import { IndicateurTranscription } from './transcription/IndicateurGlobal.jsx';
+import { IndicateurRetranscription } from './transcription/ARetranscrire.jsx';
 import { definirRetourCours } from './transcription/retourCours.js';
 import { demarrerOcr } from './ocr/service.js';
 // (14/11) historique des versions (crochets posés dans lib/storage.js à l'import) + stockage persistant
@@ -1125,7 +1126,7 @@ export default function MedReviseApp({ themeApi, goHub }) {
     </div>
   );
   const bandeau = <BandeauSynchro porte={porte} etat={etatSynchro} onReessayer={lancerPorte} mobile={isMobile} />;
-  if (isMobile) return <SynchroContext.Provider value={valeurSynchro}><MobileApp ctx={ctx} />{bandeau}<IndicateurTranscription />{avis}<Infobulles /></SynchroContext.Provider>;
+  if (isMobile) return <SynchroContext.Provider value={valeurSynchro}><MobileApp ctx={ctx} />{bandeau}<IndicateurTranscription /><IndicateurRetranscription />{avis}<Infobulles /></SynchroContext.Provider>;
 
   // OCR des PDF image (docs/compte-rendu-ocr.md) : démarré avec le shell bureau,
   // une seule fois (reprise des couches incomplètes, traitement en masse initial)
@@ -1147,6 +1148,7 @@ export default function MedReviseApp({ themeApi, goHub }) {
       </div>
       <MedBottomNav current={screen} onNav={setScreen} />
       <IndicateurTranscription titreDe={titreCours} />
+      <IndicateurRetranscription />
       {/* (25/10) infobulles de toutes les commandes au survol (components/Infobulles.jsx) */}
       <Infobulles />
       {bandeau}

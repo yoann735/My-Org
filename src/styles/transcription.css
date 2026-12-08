@@ -383,3 +383,27 @@ button.trx-cc-titre:hover { color: var(--text-2); }
 .trx-retranscrire-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .trx-retranscrire-err { color: var(--danger, #f87171); }
 .trx-retranscrire .btn { flex: none; }
+
+/* Accueil › À retranscrire (08/12) */
+.artr { display: flex; flex-direction: column; gap: 10px; }
+.artr-tete { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+.artr-info { font-size: 12px; }
+.artr-liste { display: flex; flex-direction: column; gap: 6px; }
+.artr-ligne { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--border-2); }
+.artr-ligne.en-cours { border-color: var(--accent); }
+.artr-ligne.fait { opacity: .75; }
+.artr-ligne.fait .artr-etat { color: var(--accent); }
+.artr-nom { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.artr-titre { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artr-err { color: var(--danger, #f87171); font-size: 12px; overflow-wrap: anywhere; }
+.artr-etat { flex: none; font-size: 12.5px; color: var(--text-2); }
+.artr-barre { display: block; height: 4px; border-radius: 4px; background: var(--border-2); overflow: hidden; margin-top: 3px; }
+.artr-barre > span { display: block; height: 100%; background: var(--accent); transition: width .3s ease; }
+.artr-flottant {
+  position: fixed; left: 168px; bottom: 18px; z-index: 300; display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px 6px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg, 0 10px 30px rgba(0,0,0,.4)); font-size: 12.5px; color: var(--text); font-weight: 600;
+}
+/* hors de la barre latérale ; point accent (pas le rouge « enregistrement ») */
+.artr-flottant .trx-point { background: var(--accent); box-shadow: none; }
+@media (max-width: 760px) { .artr-flottant { left: 12px; bottom: calc(64px + env(safe-area-inset-bottom)); } }

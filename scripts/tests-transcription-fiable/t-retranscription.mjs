@@ -7,12 +7,13 @@
 //   (faux Deepgram :54420 + Vite « medrevise-banc-fiable » :5306)  node t-retranscription.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dormir, ok, TRAVAIL, BASE, DEEPGRAM, lancerChrome } from './commun.mjs';
 import { ouvrirApp, ouvrirCours, demarrer, arreter, attendusDates, motsDuTranscript, comparer, reference } from './banc.mjs';
 
 const COUPURE_S = Number(process.env.COUPURE_S || 150);
 const DEBUT = 30;
-const IMG = new URL('../../docs/img/retranscription/', import.meta.url).pathname;
+const IMG = fileURLToPath(new URL('../../docs/img/retranscription/', import.meta.url));
 fs.mkdirSync(IMG, { recursive: true });
 const dg = (p) => fetch(DEEPGRAM + p, { method: 'POST' }).then((r) => r.json()).catch(() => null);
 const hors = async (app, on) => app.send('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
