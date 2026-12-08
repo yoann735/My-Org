@@ -42,6 +42,7 @@ import { demarrerSuivi, arreterSuivi, activerSuivi, lireSuivi, mesures as mesure
 import { pageAuTemps } from './diapos/moteur.js';
 import { noterChaine, journalChaine, calculerPastilles } from './chaine.js';
 import { demarrerPouls, arreterPouls } from './pouls.js';
+import { creerHistoriquePages } from './historiquePages.js';
 import { ouvrirEnregistrement, lireAudio, purgerAudio } from './audioLocal.js';
 
 const DUREE_BLOC = 0.1; // s
@@ -167,16 +168,28 @@ export function definirPageCourante(fn) {
    session (`diapos[]`, en ajout). Avant la première diapo reconnue, ou interrupteur coupé : la page du lecteur. */
 let debutAuto = null; // instant de cours depuis lequel le suivi automatique fait foi (null = coupé)
 const suiviActif = () => debutAuto != null && lireSuivi().disponible && lireSuivi().actif;
-function champsPage(t = null) {
-  if (t != null && suiviActif() && etat.session && t >= debutAuto - 0.5) {
-    const p = pageAuTemps(etat.session.diapos)(t);
-    if (p) return { page: p.page, pageCle: p.pageCle, doc: 'original' };
-  }
+function pageLecteur() {
   try {
     const p = fournisseurPage && fournisseurPage();
     if (p && p.courseId === etat.courseId && Number.isFinite(p.page) && p.page >= 1) return { page: p.page, pageCle: p.cle ?? null, doc: p.doc || 'original' };
   } catch (e) { /* lecteur en cours de démontage : pas de page */ }
   return {};
+}
+/* HISTORIQUE DES PAGES DU LECTEUR (08/12) : à chaque bloc audio, la page affichée est notée avec l'instant de cours
+   (seulement quand elle change). Un texte qui arrive EN RETARD — rejoué après une coupure réseau — prend la page
+   affichée quand il a été DIT, et non celle du retour du réseau. Texte en direct (< RETARD_PAGE s) : inchangé. */
+const RETARD_PAGE = 6; // s
+const pagesLecteur = creerHistoriquePages();
+function champsPage(t = null) {
+  if (t != null && suiviActif() && etat.session && t >= debutAuto - 0.5) {
+    const p = pageAuTemps(etat.session.diapos)(t);
+    if (p) return { page: p.page, pageCle: p.pageCle, doc: 'original' };
+  }
+  if (t != null && maintenantCours() - t > RETARD_PAGE) {
+    const p = pagesLecteur.auTemps(t);
+    if (p) return p;
+  }
+  return pageLecteur();
 }
 
 const maintenantCours = () => base + echantillons / SAMPLE_RATE;
@@ -334,6 +347,7 @@ export function basculerSuiviDiapos(on) {
 
 function reinitialiser() {
   arreterSuivi(); debutAuto = null;
+  pagesLecteur.vider();
   clearTimeout(minuteurReco); minuteurReco = null; reconnecterA = 0;
   capture = null; ws = null; tampon = []; echantillons = 0; base = 0; couvertJusqua = 0;
   tentative = 0; dernierEnvoi = 0; dernierMessage = 0; envoisDepuisMessage = 0;
@@ -540,6 +554,7 @@ function traiterBloc(pcm, rms) {
   echantillons += pcm.byteLength / 2;
   tampon.push({ t0, pcm });
   if (enregistreur) enregistreur.ajouter(t0, pcm); // audio local : relu pour retranscrire le trou d'une coupure
+  pagesLecteur.noter(t0, pageLecteur()); // la page affichée à cet instant (texte rattrapé après une coupure)
   if (ouvert && !rejeuEnCours) {
     ws.send(pcm);
     envoyeJusqua = t0 + pcm.byteLength / 2 / SAMPLE_RATE;
