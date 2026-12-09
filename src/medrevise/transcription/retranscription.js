@@ -20,19 +20,48 @@ import { parametresKeyterms } from './keyterms.js';
 import { lireAudio, plagesAudio } from './audioLocal.js';
 import { lireSession, ecrireSession, viderEcritures } from './sessions.js';
 import { pousser } from './synchro.js';
-import { trousARetranscrire, fusionner, segmentsDuResultat } from './passagesNonTranscrits.js';
+import { trousARetranscrire, fusionner, segmentsDuResultat, decouper } from './passagesNonTranscrits.js';
 
-export { trousARetranscrire, fusionner, pagePourTemps, segmentsDuResultat, QUEUE_MIN_S } from './passagesNonTranscrits.js';
+export { trousARetranscrire, fusionner, pagePourTemps, segmentsDuResultat, decouper, QUEUE_MIN_S } from './passagesNonTranscrits.js';
 
 const SR = 16000;
-const TRANCHE_S = 30; // audio relu par tranches (mémoire bornée, même pour une heure de cours)
-const ACCELERATION = 30; // au plus 30 s d'audio envoyées par seconde
+const AVANCE_S = 20; // jamais plus de 20 s d'audio envoyées en avance sur ce que Deepgram a traité
+const EN_PARALLELE = 3; // morceaux traités en même temps (une connexion chacun)
+const ESSAIS = 3; // un morceau coupé est relancé automatiquement
+
+/* POURQUOI L'ENVOI AU RYTHME DE DEEPGRAM (09/12/2026) : envoyé « en accéléré » (30×), le vrai Deepgram coupe au bout
+   d'une trentaine de secondes sur un long passage (1006 / 1011 « No audio received recently ») et ne rend presque rien
+   (constaté : 51 mots sur 1 372 pour 10 min). Envoyé au rythme de ce qu'il a déjà traité (≤ 20 s d'avance), 10 min
+   passent en ~7 min 45 sans perte. D'où : envoi asservi aux résultats, plusieurs morceaux en parallèle pour aller plus
+   vite, et une horloge dans un Worker — les minuteurs d'un onglet en arrière-plan sont ralentis (jusqu'à 1 / min), ce
+   qui laissait Deepgram 10 s sans rien et le faisait couper. */
 
 export class RetranscriptionAnnulee extends Error { constructor() { super('Retranscription annulée'); this.name = 'RetranscriptionAnnulee'; } }
-const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Envoie l'audio local d'UN passage à Deepgram ; rend les segments (sans page). */
-async function transcrirePassage(session, trou, { onSecondes, onCouvert, signal }) {
+/** Horloge non ralentie en arrière-plan : un Worker envoie un tic toutes les 100 ms (repli : setInterval). */
+function creerHorloge() {
+  const attentes = new Set(), surTic = new Set();
+  const tic = () => {
+    const n = Date.now();
+    for (const a of [...attentes]) if (n >= a.fin) { attentes.delete(a); a.ok(); }
+    for (const f of [...surTic]) { try { f(n); } catch (e) { /* rien */ } }
+  };
+  let w = null, url = null, secours = null;
+  try {
+    url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},100)'], { type: 'text/javascript' }));
+    w = new Worker(url);
+    w.onmessage = tic;
+  } catch (e) { w = null; }
+  secours = setInterval(tic, w ? 1000 : 100); // filet si le Worker est refusé
+  return {
+    attendre: (ms) => new Promise((ok) => attentes.add({ fin: Date.now() + ms, ok })),
+    chaque: (f) => { surTic.add(f); return () => surTic.delete(f); },
+    arreter() { try { w && w.terminate(); } catch (e) { /* rien */ } if (url) URL.revokeObjectURL(url); clearInterval(secours); for (const a of attentes) a.ok(); attentes.clear(); surTic.clear(); },
+  };
+}
+
+/** Envoie l'audio local d'UN morceau à Deepgram, au rythme de son traitement ; rend les segments (sans page). */
+async function transcrirePassage(session, trou, { onCouvert, signal, horloge }) {
   const jeton = await obtenirJeton();
   if (!jeton.ok) throw new Error(jeton.message || 'Jeton Deepgram indisponible.');
   const url = (jeton.listen_url || 'wss://api.deepgram.com/v1/listen') + '?' + PARAMS_DEEPGRAM
@@ -57,41 +86,49 @@ async function transcrirePassage(session, trou, { onSecondes, onCouvert, signal 
     sock.onopen = () => { clearTimeout(t); ok(); };
     sock.onerror = () => { clearTimeout(t); ko(new Error('Deepgram injoignable (hors ligne ?).')); };
   });
-  // KeepAlive toutes les 3 s jusqu'à la fin : Deepgram ferme (NET-0001) après 10 s sans audio ni message texte — or il
-  // traite l'audio reçu en accéléré à SON rythme : après le dernier envoi, ses résultats peuvent mettre une minute à venir
-  const ka = setInterval(() => { try { if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: 'KeepAlive' })); } catch (e) { /* fermé */ } }, 3000);
-  const fermer = () => { clearInterval(ka); try { sock.close(1000); } catch (e) { /* déjà fermé */ } };
+  // KeepAlive toutes les 3 s (Deepgram ferme après 10 s sans rien), cadencé par l'horloge non ralentie
+  let dernierKa = Date.now();
+  const stopKa = horloge.chaque((n) => {
+    if (n - dernierKa < 3000) return;
+    dernierKa = n;
+    try { if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: 'KeepAlive' })); } catch (e) { /* fermé */ }
+  });
+  const fermer = () => { stopKa(); try { sock.close(1000); } catch (e) { /* déjà fermé */ } };
+  const duree = trou.t1 - trou.t0;
   try {
-    const debutEnvoi = Date.now();
     let envoye = 0;
-    for (let a = trou.t0; a < trou.t1 - 1e-6; a += TRANCHE_S) {
-      if (signal && signal.aborted) throw new RetranscriptionAnnulee();
-      if (erreur || ferme) throw new Error(erreur || 'Connexion à Deepgram perdue.');
-      const b = Math.min(trou.t1, a + TRANCHE_S);
+    for (let a = trou.t0; a < trou.t1 - 1e-6; a += 30) {
+      const b = Math.min(trou.t1, a + 30);
       const blocs = await lireAudio(session.id, a, b);
       // un trou dans l'enregistrement : du silence, pour garder l'horloge (les instants de Deepgram restent alignés)
-      const pcm = blocs.length ? blocs : [{ pcm: new Int16Array(Math.round((b - a) * SR)).buffer }];
-      for (const x of pcm) sock.send(x.pcm);
-      envoye += b - a;
-      onSecondes && onSecondes(envoye);
-      while (sock.bufferedAmount > 1 << 20 && !ferme) await attendre(100);
-      const enAvance = envoye / ACCELERATION * 1000 - (Date.now() - debutEnvoi);
-      if (enAvance > 0) await attendre(enAvance);
+      const pcm = blocs.length ? blocs.map((x) => new Int16Array(x.pcm)) : [new Int16Array(Math.round((b - a) * SR))];
+      for (const p of pcm) {
+        for (let o = 0; o < p.length; o += SR) { // par secondes, jamais plus de AVANCE_S en avance sur le traitement
+          for (;;) {
+            if (signal && signal.aborted) throw new RetranscriptionAnnulee();
+            if (erreur || ferme) throw new Error(erreur || 'Connexion à Deepgram perdue.');
+            if (envoye - couvert <= AVANCE_S && sock.bufferedAmount < 1 << 18) break;
+            if (Date.now() - dernierMessage > 45000) throw new Error('Deepgram ne répond plus.');
+            await horloge.attendre(100);
+          }
+          const tr = p.subarray(o, Math.min(p.length, o + SR));
+          sock.send(tr);
+          envoye += tr.length / SR;
+          dernierKa = Date.now(); // l'audio tient lui-même la connexion ouverte
+        }
+      }
     }
-    /* CloseStream (pas Finalize) : Deepgram rend TOUT l'audio reçu puis ferme lui-même la connexion (1000). Constaté sur le
-       vrai Deepgram (08/12) : la réponse « from_finalize » arrive avant la fin du traitement — s'arrêter là perdait les
-       dernières dizaines de secondes. Attente : la fermeture (au plus la durée du passage + 1 min, ou 45 s sans message). */
+    // CloseStream : Deepgram rend tout l'audio reçu puis ferme lui-même (1000) — attente de cette fermeture
     sock.send(JSON.stringify({ type: 'CloseStream' }));
-    const t0 = Date.now(), maxi = 60000 + (trou.t1 - trou.t0) * 1000;
-    while (!erreur && !ferme && Date.now() - dernierMessage < 45000 && Date.now() - t0 < maxi) {
+    const t0 = Date.now();
+    while (!erreur && !ferme && Date.now() - dernierMessage < 45000 && Date.now() - t0 < 120000) {
       if (signal && signal.aborted) throw new RetranscriptionAnnulee();
-      await attendre(200);
+      await horloge.attendre(200);
     }
     if (erreur) throw new Error(erreur);
-    // tout le passage doit avoir été traité (sinon rien n'est rangé : il reste proposé, on pourra réessayer)
-    // (un silence final peut rester sans résultat : seul un manque net — > 15 s et > 10 % — est refusé)
-    const manque = trou.t1 - trou.t0 - couvert;
-    if (manque > 15 && manque > 0.1 * (trou.t1 - trou.t0)) throw new Error(`Deepgram n’a rendu que ${Math.round(couvert)} s sur ${Math.round(trou.t1 - trou.t0)} s : réessaie.`);
+    // tout le morceau doit avoir été traité (un silence final peut rester sans résultat : seul un manque net est refusé)
+    const manque = duree - couvert;
+    if (manque > 15 && manque > 0.1 * duree) throw new Error(`Deepgram n’a rendu que ${Math.round(couvert)} s sur ${Math.round(duree)} s.`);
   } finally { fermer(); }
   return segments;
 }
@@ -111,21 +148,44 @@ export async function passagesDeSession(session) {
  * @returns {Promise<object>} la session à jour
  */
 export async function retranscrireSession(sessionId, { onProgres = null, signal = null } = {}) {
-  let session = await lireSession(sessionId);
-  if (!session) throw new Error('Session introuvable.');
-  const trous = await passagesDeSession(session);
-  const total = trous.reduce((s, x) => s + (x.t1 - x.t0), 0);
-  let fait = 0;
-  onProgres && onProgres({ fait, total });
-  for (const trou of trous) {
-    // progression : ce que Deepgram a déjà TRAITÉ (l'envoi est rapide ; le traitement va à peu près au rythme du cours / 1,5)
-    const nouveaux = await transcrirePassage(session, trou, { signal, onCouvert: (s) => onProgres && onProgres({ fait: fait + Math.min(s, trou.t1 - trou.t0), total }) });
-    session = fusionner((await lireSession(sessionId)) || session, trou, nouveaux);
-    await ecrireSession(session);
+  const session0 = await lireSession(sessionId);
+  if (!session0) throw new Error('Session introuvable.');
+  const morceaux = (await passagesDeSession(session0)).flatMap((t) => decouper(t));
+  const total = morceaux.reduce((s, x) => s + (x.t1 - x.t0), 0);
+  const couverts = morceaux.map(() => 0);
+  const signaler = () => onProgres && onProgres({ fait: couverts.reduce((s, x) => s + x, 0), total });
+  signaler();
+  const horloge = creerHorloge();
+  let rangement = Promise.resolve(), suivant = 0, premiereErreur = null;
+  // rangement un par un (les morceaux finissent dans le désordre) : chaque morceau réussi est enregistré aussitôt
+  const ranger = (m, nouveaux) => (rangement = rangement.then(async () => {
+    const s = fusionner((await lireSession(sessionId)) || session0, m, nouveaux);
+    await ecrireSession(s);
     await viderEcritures();
-    pousser(session.id).catch(() => {});
-    fait += trou.t1 - trou.t0;
-    onProgres && onProgres({ fait, total });
-  }
-  return (await lireSession(sessionId)) || session; // relue : son `updatedAt` est celui de l'écriture
+    pousser(s.id).catch(() => {});
+  }));
+  const ouvrier = async () => {
+    while (!premiereErreur && suivant < morceaux.length) {
+      const i = suivant++, m = morceaux[i], d = m.t1 - m.t0;
+      for (let essai = 1; ; essai++) {
+        try {
+          couverts[i] = 0; signaler();
+          const nouveaux = await transcrirePassage(session0, m, { signal, horloge, onCouvert: (c) => { couverts[i] = Math.min(c, d); signaler(); } });
+          await ranger(m, nouveaux);
+          couverts[i] = d; signaler();
+          break;
+        } catch (e) {
+          if (e instanceof RetranscriptionAnnulee || (signal && signal.aborted)) { premiereErreur = premiereErreur || new RetranscriptionAnnulee(); return; }
+          if (essai >= ESSAIS) { premiereErreur = premiereErreur || e; return; }
+          await horloge.attendre(3000 * essai); // coupure : on relance ce morceau
+        }
+      }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(EN_PARALLELE, morceaux.length) }, ouvrier));
+    await rangement;
+  } finally { horloge.arreter(); }
+  if (premiereErreur) throw premiereErreur;
+  return (await lireSession(sessionId)) || session0; // relue : son `updatedAt` est celui de l'écriture
 }

@@ -41,3 +41,24 @@ couvrait que les 2 dernières minutes).
   sa position dans tout le fichier pour une nouvelle connexion (il ne cherchait qu'autour du dernier mot : cause des 5-16
   « pertes » du premier banc). Captures : `docs/img/retranscription/`.
 - Non vérifié sur un vrai iPad (défilement au doigt réel).
+
+## 09/12/2026 — coupures Deepgram sur les longs passages (1011 « No audio received recently »)
+
+**Constat.** Sur un vrai cours (47 min à retranscrire), Deepgram coupait. Reproduit sur le vrai Deepgram avec 10 min de
+banc envoyées en accéléré (30×) : coupure (1006) au bout de 37 s, 51 mots rendus sur 1 372. Le flux en direct de Deepgram
+ne digère pas un envoi beaucoup plus rapide que son traitement. Autre facteur : en arrière-plan, les minuteurs de l'onglet
+sont ralentis (jusqu'à 1 / min), ce qui privait Deepgram de KeepAlive plus de 10 s.
+
+**Correction** (`retranscription.js`) :
+- envoi asservi au traitement : jamais plus de 20 s d'audio en avance sur ce que Deepgram a rendu. Vrai Deepgram :
+  10 min passent en 7 min 45, sans coupure ni perte ;
+- long passage découpé en morceaux de 5 min (`decouper`), 3 traités en parallèle, chacun rangé dès qu'il est fini
+  (`fusionner` rogne le trou marqué : le reste reste proposé) ;
+- un morceau coupé est relancé automatiquement (3 essais) ;
+- horloge dans un Worker (KeepAlive et attentes) : pas ralentie quand l'onglet est en arrière-plan.
+
+**Durée.** Environ 1,3 fois plus rapide que le temps réel par connexion, 3 connexions en parallèle : 1 h 30 de cours
+prend environ 25 min.
+
+**Vérifié.** Tests unitaires (découpage, rangement par morceaux) ; banc `t-file-accueil` vert ; vrai Deepgram sur 10 min
+(script isolé). **Non vérifié :** un passage de plus d'une heure contre le vrai Deepgram, et un iPad réel.

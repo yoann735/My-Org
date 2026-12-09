@@ -113,3 +113,10 @@ export function fusionner(session, trou, nouveaux) {
   return { ...session, segments, retranscrit: [...(session.retranscrit || []), [trou.t0, trou.t1]] };
 }
 
+
+/** découpe un passage en morceaux d'au plus 300 s (5 min) (le dernier n'est jamais minuscule) */
+export function decouper(trou, max = 300) {
+  const d = trou.t1 - trou.t0, n = Math.max(1, Math.ceil(d / max - 0.1)), pas = d / n;
+  return Array.from({ length: n }, (_, i) => ({ t0: trou.t0 + i * pas, t1: i === n - 1 ? trou.t1 : trou.t0 + (i + 1) * pas }));
+}
+

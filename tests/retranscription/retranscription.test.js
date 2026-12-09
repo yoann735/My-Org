@@ -1,6 +1,6 @@
 // Retranscrire un passage non transcrit (08/12/2026) : repérage des passages, page de chaque ligne, rangement.
 import { describe, it, expect } from 'vitest';
-import { trousARetranscrire, fusionner, pagePourTemps, segmentsDuResultat } from '../../src/medrevise/transcription/passagesNonTranscrits.js';
+import { trousARetranscrire, fusionner, pagePourTemps, segmentsDuResultat, decouper } from '../../src/medrevise/transcription/passagesNonTranscrits.js';
 
 const F = (t0, t1, page, text = 'texte') => ({ id: 'f' + t0, t0, t1, text, status: 'final', page, pageCle: page, doc: 'original' });
 const audio = (t0, t1) => [{ t0, t1 }];
@@ -49,5 +49,25 @@ describe('rangement du texte retranscrit', () => {
   it('résultat Deepgram → instants de cours', () => {
     const msg = { type: 'Results', is_final: true, start: 5, duration: 2, channel: { alternatives: [{ transcript: 'Le fémur.', words: [{ word: 'le', punctuated_word: 'Le', start: 5.1, end: 5.3 }, { word: 'fémur', punctuated_word: 'fémur.', start: 5.4, end: 6.8 }] }] } };
     expect(segmentsDuResultat(msg, 600)).toEqual([{ t0: 605.1, t1: 607, text: 'Le fémur.' }]);
+  });
+});
+
+describe('retranscription par morceaux (09/12)', () => {
+  it('découpe un long passage en morceaux de ≤ 5 min, sans miette à la fin', () => {
+    const m = decouper({ t0: 100, t1: 100 + 47 * 60 });
+    expect(m.length).toBe(10);
+    expect(m[0].t0).toBe(100); expect(m[9].t1).toBe(100 + 47 * 60);
+    m.forEach((x, i) => { expect(x.t1 - x.t0).toBeLessThanOrEqual(300); if (i) expect(x.t0).toBe(m[i - 1].t1); });
+    expect(decouper({ t0: 0, t1: 310 })).toHaveLength(1);
+  });
+  it('un morceau rangé rogne le trou marqué ; le reste est toujours proposé, puis plus rien', () => {
+    const s = { segments: [F(0, 600, 1), { id: 'g', t0: 600, t1: 1800, status: 'gap', text: 'Audio non transcrit' }] };
+    const r1 = fusionner(s, { t0: 600, t1: 900 }, [{ t0: 610, t1: 620, text: 'un' }]);
+    expect(r1.segments.filter((x) => x.status === 'gap').map((x) => [x.t0, x.t1])).toEqual([[900, 1800]]);
+    expect(trousARetranscrire(r1, audio(0, 1800))).toEqual([{ t0: 900, t1: 1800 }]);
+    let r = r1;
+    for (const m of decouper({ t0: 900, t1: 1800 })) r = fusionner(r, m, [{ t0: m.t0 + 5, t1: m.t0 + 9, text: 'x' }]);
+    expect(trousARetranscrire(r, audio(0, 1800))).toEqual([]);
+    expect(r.segments.some((x) => x.status === 'gap')).toBe(false);
   });
 });
