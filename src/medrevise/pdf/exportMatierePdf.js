@@ -449,7 +449,7 @@ const legendeImage = (x) => ({ occlusion: 'image d’origine, sans masques', mas
  * `lireBlob(id)` → Blob ; `lireAnnotations(ficheId)` → { highlights, annotations }. onProgres({ pct, cours, etape, fait, total }).
  * Rend { blob, nom, bilan: [{ dossier, titre, nbCartes, nbImages, pdfs, fichiers: [{ nom, octets }] }] }.
  */
-export async function construireExportMatiere({ db, matiere, cours, flashcards = true, optionDiapo = 'aucun', lireBlob, lireAnnotations, maintenant = new Date(), onProgres = () => {}, signal = null }) {
+export async function construireExportMatiere({ db, matiere, cours, flashcards = true, optionDiapo = 'aucun', optionFiche = 'aucun', lireFiches = async () => [], lireBlob, lireAnnotations, maintenant = new Date(), onProgres = () => {}, signal = null }) {
   const exporteLe = maintenant.toISOString();
   const dossiers = dossiersCours(cours);
   const fichiers = [];
@@ -505,11 +505,38 @@ export async function construireExportMatiere({ db, matiere, cours, flashcards =
         }
       }
     }
+    // (09/12) la ou les fiches de résumé du cours : originale (blob tel quel) et/ou annotée (calque de la fiche)
+    if (optionFiche !== 'aucun') {
+      b.fiche = {};
+      try {
+        const fiches = await lireFiches(f.id);
+        if (!fiches.length) b.fiche.absent = true;
+        for (let k = 0; k < fiches.length; k++) {
+          verifier(signal);
+          const rec = fiches[k];
+          avance(i, 'fiche', 0.92);
+          const base = fiches.length > 1 ? `fiche-${k + 1}-${slug(rec.titre || String(rec.fileName || '').replace(/\.pdf$/i, ''), 'fiche').toLowerCase()}` : 'fiche';
+          const ajouter = async (octets, nom) => { for (const p of await decouperPdf(octets, nom)) { fichiers.push({ nom: `${dossier}/${p.nom}`, donnees: p.octets }); b.pdfs.push(p.nom); b.fichiers.push({ nom: p.nom, octets: p.octets.length }); } };
+          if (optionFiche === 'original' || optionFiche === 'deux') {
+            const blob = await lireBlob(rec.fileId);
+            if (blob) await ajouter(await octetsDe(blob), `${base}-original`);
+          }
+          if (optionFiche === 'annote' || optionFiche === 'deux') {
+            const { highlights, annotations } = await lireAnnotations(rec.nsAnnot || rec.id);
+            const { octets } = await exporterDepuisBlob(rec.fileId, highlights, annotations);
+            await ajouter(octets, `${base}-annote`);
+          }
+        }
+      } catch (e) {
+        if (e instanceof ExportAnnule) throw e;
+        b.fiche.erreur = (e && e.message) || String(e);
+      }
+    }
     bilan.push(b);
     avance(i, 'cours', 1);
   }
   verifier(signal);
-  fichiers.unshift({ nom: 'LISEZ-MOI.md', donnees: lisezMoi({ matiere, cours: bilan, exporteLe, optionDiapo, flashcards }) });
+  fichiers.unshift({ nom: 'LISEZ-MOI.md', donnees: lisezMoi({ matiere, cours: bilan, exporteLe, optionDiapo, optionFiche, flashcards }) });
   const blob = await creerZipProgressif(fichiers, (fait, total) => onProgres({ pct: 95 + Math.round((fait / total) * 5), etape: 'archive', fait, total }));
   const date = exporteLe.slice(0, 10);
   return { blob, nom: `medrevise-${slug(matiere, 'matiere').toLowerCase()}-${date}.zip`, bilan, octets: blob.size };

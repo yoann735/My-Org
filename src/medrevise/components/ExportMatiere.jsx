@@ -15,7 +15,7 @@ import { coursDeMatiere, cartesDuCours, OPTIONS_DIAPO } from '../lib/exportMatie
 import '../../styles/import-flashcards.css';
 import '../../styles/export-matiere.css';
 
-const ETAPES = { images: 'Images des cartes', pdf: 'flashcards.pdf', diapo: 'Diapo', cours: 'Cours prêt', archive: 'Archive' };
+const ETAPES = { images: 'Images des cartes', pdf: 'flashcards.pdf', diapo: 'Diapo', fiche: 'Fiche', cours: 'Cours prêt', archive: 'Archive' };
 
 /* surlignages et annotations d'un cours, comme le lecteur les charge (lecture seule) */
 async function lireAnnotations(ficheId) {
@@ -26,11 +26,20 @@ async function lireAnnotations(ficheId) {
   };
 }
 
+/* (09/12) les fiches de résumé d'un cours (store companion_pdf, même ordre que lib/ficheJumelle.js lireFiches :
+   la première d'abord, puis par date d'import) — lu ici pour ne pas charger pdf.js avec cette fenêtre */
+async function lireFiches(courseId) {
+  const l = ((await getAll('companion_pdf')) || []).filter((r) => r && r.fileId && r.courseId === courseId);
+  const premiere = 'cp:' + courseId;
+  return l.sort((a, b) => (a.id === premiere ? -1 : b.id === premiere ? 1 : String(a.importeLe || '').localeCompare(String(b.importeLe || ''))));
+}
+
 export function ExportMatiere({ ctx, matiere, libelle, onFermer }) {
   const cours = useMemo(() => coursDeMatiere(ctx.db, matiere.id).map((f) => ({ f, n: cartesDuCours(ctx.db, f.id).length })), [ctx.db, matiere.id]);
   const [choisis, setChoisis] = useState(() => new Set());
   const [flashcards, setFlashcards] = useState(true);
   const [diapo, setDiapo] = useState('aucun');
+  const [ficheOpt, setFicheOpt] = useState('aucun');
   const [progres, setProgres] = useState(null);
   const [fait, setFait] = useState(null);
   const enCours = useRef(false);
@@ -40,7 +49,7 @@ export function ExportMatiere({ ctx, matiere, libelle, onFermer }) {
   const basculer = (id) => setChoisis((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toutBasculer = () => setChoisis(tous ? new Set() : new Set(cours.map((c) => c.f.id)));
   const nbCartes = cours.filter((c) => choisis.has(c.f.id)).reduce((k, c) => k + c.n, 0);
-  const possible = choisis.size > 0 && (flashcards || diapo !== 'aucun');
+  const possible = choisis.size > 0 && (flashcards || diapo !== 'aucun' || ficheOpt !== 'aucun');
 
   const exporter = async () => {
     if (enCours.current || !possible) return;
@@ -50,7 +59,7 @@ export function ExportMatiere({ ctx, matiere, libelle, onFermer }) {
       const { construireExportMatiere } = await import('../pdf/exportMatierePdf.js');
       const r = await construireExportMatiere({
         db: ctx.db, matiere: libelle, cours: cours.filter((c) => choisis.has(c.f.id)).map((c) => c.f),
-        flashcards, optionDiapo: diapo, lireBlob: getBlob, lireAnnotations, onProgres: setProgres, signal: ctrl.current.signal,
+        flashcards, optionDiapo: diapo, optionFiche: ficheOpt, lireFiches, lireBlob: getBlob, lireAnnotations, onProgres: setProgres, signal: ctrl.current.signal,
       });
       try { window.__dernierExportMatiere = r; } catch (e) { /* ignore */ }
       const remis = await deliverFile(r.blob, r.nom, 'application/zip');
@@ -109,6 +118,16 @@ export function ExportMatiere({ ctx, matiere, libelle, onFermer }) {
               ))}
             </div>
           </div>
+          <div className="exm-opt">
+            <span className="exm-opt-lib"><Icon name="filePdf" size={14} /> Fiche</span>
+            <div className="seg" role="tablist" aria-label="Fiche">
+              {OPTIONS_DIAPO.map((o) => (
+                <button key={o.id} type="button" role="tab" aria-selected={ficheOpt === o.id} className={'seg-btn' + (ficheOpt === o.id ? ' active' : '')}
+                  data-fiche={o.id} disabled={occupe} onClick={() => setFicheOpt(o.id)}
+                  title={{ aucun: 'Pas de fiche', original: 'La fiche telle qu’importée, sans annotations', annote: 'La fiche avec tes annotations aplaties', deux: 'Original et annotée' }[o.id]}>{o.label}</button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {occupe && (
@@ -125,11 +144,12 @@ export function ExportMatiere({ ctx, matiere, libelle, onFermer }) {
         )}
         {fait && fait.bilan && fait.bilan.some((b) => b.manquantes) && <div className="fj-erreur" role="alert">Des images sont introuvables sur cet appareil : elles ne sont pas dans l’archive (voir LISEZ-MOI.md).</div>}
         {fait && fait.bilan && fait.bilan.some((b) => b.diapo && b.diapo.erreur) && <div className="fj-erreur" role="alert">Un diapo n’a pas pu être exporté : {fait.bilan.filter((b) => b.diapo && b.diapo.erreur).map((b) => b.titre).join(', ')}.</div>}
+        {fait && fait.bilan && fait.bilan.some((b) => b.fiche && b.fiche.erreur) && <div className="fj-erreur" role="alert">Une fiche n’a pas pu être exportée : {fait.bilan.filter((b) => b.fiche && b.fiche.erreur).map((b) => b.titre).join(', ')}.</div>}
         {fait && fait.annule && <div className="hint" role="status">Export annulé.</div>}
         {fait && fait.erreur && <div className="fj-erreur" role="alert">{fait.erreur}</div>}
 
         <div className="row spread" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span className="hint tnum">{choisis.size} cours · {flashcards ? `${nbCartes} carte${nbCartes > 1 ? 's' : ''}` : 'sans flashcards'}{diapo !== 'aucun' ? ` · diapo ${OPTIONS_DIAPO.find((o) => o.id === diapo).label.toLowerCase()}` : ''}</span>
+          <span className="hint tnum">{choisis.size} cours · {flashcards ? `${nbCartes} carte${nbCartes > 1 ? 's' : ''}` : 'sans flashcards'}{diapo !== 'aucun' ? ` · diapo ${OPTIONS_DIAPO.find((o) => o.id === diapo).label.toLowerCase()}` : ''}{ficheOpt !== 'aucun' ? ` · fiche ${OPTIONS_DIAPO.find((o) => o.id === ficheOpt).label.toLowerCase()}` : ''}</span>
           <div className="row" style={{ gap: 8 }}>
             {occupe && <button type="button" className="btn sm" data-act="annuler" onClick={() => ctrl.current && ctrl.current.abort()} title="Arrêter l’export">Annuler</button>}
             <button type="button" className="btn primary" data-act="exporter-matiere" disabled={occupe || !possible} onClick={exporter} title="Construire et télécharger le .zip">

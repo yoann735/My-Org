@@ -178,7 +178,7 @@ export function mdCours({ titre, matiere, cartes, exporteLe }) {
 }
 
 /** LISEZ-MOI.md de l'archive. `cours` : [{ dossier, titre, nbCartes, nbImages, pdfs: [noms], diapo: { original, annote, absent } }] */
-export function lisezMoi({ matiere, cours, exporteLe, optionDiapo, flashcards = true }) {
+export function lisezMoi({ matiere, cours, exporteLe, optionDiapo, optionFiche = 'aucun', flashcards = true }) {
   const l = [`# Export MedRevise — ${matiere}`, '', `Exporté le ${new Date(exporteLe).toLocaleString('fr-FR')} · ${cours.length} cours.`, '',
     'Un dossier par cours. Dans chaque dossier :', '',
     ...(flashcards ? ['- **flashcards.pdf** — une carte par bloc, numérotée (Carte 1, 2…), avec son type, son recto, son verso et ses images. Rendu par type : éléments à révéler montrés avec leur réponse, trous numérotés + réponses, images à masques avec les masques numérotés + liste des réponses, Muscle en 6 lignes, Tableau complet (cases masquées en révision grisées et marquées ●), Molécule dessinée + SMILES. Tags et « À apprendre » indiqués. Au-delà de 25 Mo : flashcards-partie-1.pdf, -partie-2…',
@@ -186,11 +186,14 @@ export function lisezMoi({ matiere, cours, exporteLe, optionDiapo, flashcards = 
     '- **images/** — chaque image en PNG, nommée par numéro de carte : carte-003.png (image d’origine), carte-003-masques.png (la même avec les masques numérotés), carte-004-origine.png (image d’une ligne Muscle), carte-005-molecule.png (structure dessinée).'] : []),
     ...(optionDiapo === 'original' || optionDiapo === 'deux' ? ['- **diapo-original.pdf** — le diaporama du cours tel qu’importé.'] : []),
     ...(optionDiapo === 'annote' || optionDiapo === 'deux' ? ['- **diapo-annote.pdf** — le diaporama avec les annotations (surlignages, boîtes, traits, images) aplaties sur les pages.'] : []),
+    ...(optionFiche === 'original' || optionFiche === 'deux' ? ['- **fiche-original.pdf** — la fiche de résumé du cours telle qu’importée (plusieurs fiches : fiche-1-…, fiche-2-…).'] : []),
+    ...(optionFiche === 'annote' || optionFiche === 'deux' ? ['- **fiche-annote.pdf** — la fiche avec ses annotations aplaties sur les pages.'] : []),
     '', 'Pour une synthèse : donner à Claude flashcards.pdf (pour voir les images) et flashcards.md (pour le texte exact).', '', '## Cours', ''];
   for (const c of cours) {
     const d = [];
     d.push(`${c.nbCartes} carte${c.nbCartes > 1 ? 's' : ''}`, `${c.nbImages} image${c.nbImages > 1 ? 's' : ''}`);
     if (c.diapo && c.diapo.absent) d.push('pas de diapo (PDF) dans ce cours');
+    if (c.fiche && c.fiche.absent) d.push('pas de fiche dans ce cours');
     l.push(`- **${c.dossier}/** — ${c.titre} : ${d.join(', ')}${c.pdfs && c.pdfs.length ? ` — ${c.pdfs.join(', ')}` : ''}`);
     if (c.manquantes) l.push(`  - ${c.manquantes} image(s) introuvable(s) sur cet appareil : non incluse(s).`);
   }
