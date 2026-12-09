@@ -2100,13 +2100,14 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     const direct = (fn, id, choix) => (affiche ? { onClick: fn } : viaBascule(id, choix));
     if (type === 'html' || !type) {
       const n = { indispo: type ? 'Non disponible pour une fiche HTML' : 'Ce cours n’a pas de diapo' };
-      return { pdfAnnote: n, formats: n, exportIA: n, textes: n, ocr: n };
+      return { pdfAnnote: n, pdfVierge: n, formats: n, exportIA: n, textes: n, ocr: n };
     }
     const textes = { choix: { exporter: direct(() => setPanneauTextes('exporter'), 'textes', 'exporter'), importer: direct(() => setPanneauTextes('importer'), 'textes', 'importer') } };
     if (type === 'document') {
       return {
         pdfAnnote: direct(() => setExportPages({ type: 'doc' }), 'pdfAnnote'),
         formats: { choix: { md: direct(() => setExportPages({ type: 'mdDoc' }), 'formats', 'md'), png: { indispo: 'Pas de PNG pour un document créé dans l’app : « Exporter le document annoté » en PDF' } } },
+        pdfVierge: { indispo: 'Un document créé dans l’app n’a pas de PDF d’origine' },
         exportIA: { indispo: 'Non disponible pour un document créé dans l’app' },
         textes,
         ocr: { indispo: 'Un document créé dans l’app est déjà du texte' },
@@ -2116,6 +2117,7 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     }
     return {
       pdfAnnote: affiche ? { onClick: () => { if (!exporting) setExportPages({ type: 'pdf' }); }, etat: exporting ? 'en cours…' : null } : viaBascule('pdfAnnote'),
+      pdfVierge: direct(() => { if (!exporting) setExportPages({ type: 'vierge' }); }, 'pdfVierge'),
       formats: { choix: { md: direct(() => setExportPages({ type: 'md' }), 'formats', 'md'), png: direct(() => setExportPages({ type: 'png' }), 'formats', 'png') } },
       exportIA: direct(() => setPanneauExportIA(true), 'exportIA'),
       textes,
@@ -2466,6 +2468,24 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     } finally {
       setExporting(false);
     }
+  };
+  /* EXPORTER SANS ANNOTATIONS (09/12) : le PDF d'origine (blob lu, jamais modifié) ; seules les pages du PDF parmi
+     les pages choisies (une page ajoutée dans l'app est une annotation : elle n'y est pas). */
+  const exporterVierge = async (pages = null) => {
+    if (!fiche || !pdfIdActif || exporting) return;
+    setExporting(true); setExportErreur(null);
+    try {
+      const blob = await getBlob(pdfIdActif);
+      if (!blob) throw new Error('PDF introuvable sur cet appareil');
+      const tout = await blob.arrayBuffer();
+      const indices = pages ? pages.map((i) => pageSizes[i]).filter((p) => p && !p.ajout && p.pdf).map((p) => p.pdf - 1) : null;
+      if (indices && !indices.length) throw new Error('les pages choisies sont toutes des pages ajoutées dans l’app');
+      const octets = indices ? await extrairePages(tout, indices) : tout;
+      const nom = `${(fiche.titre || 'cours').replace(/[\\/:*?"<>|]/g, '')}${surFiche ? '-fiche' : ''}${pages ? suffixePages(pages, nbPagesAffichees) : ''}.pdf`;
+      telechargerFichier(new Blob([octets], { type: 'application/pdf' }), nom);
+    } catch (e) {
+      setExportErreur('L’export a échoué : ' + ((e && e.message) || 'PDF illisible') + '. Le cours n’a pas été modifié.');
+    } finally { setExporting(false); }
   };
   /* EXPORTER › .md (15/10) : le texte du cours (texte structuré, passages surlignés en
      [PRIORITAIRE], notes des surlignages — le même que « Copier les notions ») puis l'onglet Notes */
@@ -4521,12 +4541,13 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
       {exportPages && (() => {
         const T = { pdf: [surFiche ? 'Exporter la fiche annotée' : modeDocCours ? 'Exporter le document annoté' : 'Exporter la diapo annotée', 'PDF avec toutes les annotations des pages choisies'],
           doc: ['Exporter le document annoté', 'Impression en PDF des pages choisies, telles qu’à l’écran'],
+          vierge: [surFiche ? 'Exporter la fiche sans annotations' : 'Exporter la diapo sans annotations', 'Le PDF d’origine des pages choisies, sans rien dessus'],
           png: ['PNG par page', 'Une image par page choisie (avec annotations), dans un .zip'],
           md: ['Exporter en .md', 'Le texte des pages choisies (passages surlignés, notes)'],
           mdDoc: ['Exporter en .md', 'Le texte des pages choisies du document'] }[exportPages.type];
         const lancer = (pages) => {
           const t = exportPages.type; setExportPages(null);
-          if (t === 'pdf') exportAnnotated(pages); else if (t === 'doc') imprimerDocument(pages); else if (t === 'png') exporterPngPages(pages);
+          if (t === 'pdf') exportAnnotated(pages); else if (t === 'vierge') exporterVierge(pages); else if (t === 'doc') imprimerDocument(pages); else if (t === 'png') exporterPngPages(pages);
           else if (t === 'md') exporterMdPdf(pages); else if (t === 'mdDoc') exporterMdDocument(pages);
         };
         return <FenetreExportPages titre={T[0]} aide={T[1]} coursId={(ficheReelle && ficheReelle.id) || ficheId} nbPages={nbPagesAffichees} pageCourante={pageCourante}

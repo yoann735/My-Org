@@ -44,6 +44,8 @@ const art = (d) => (d.genre === 'm' ? 'le' : 'la');
 const annote = (d) => (d.genre === 'm' ? 'annoté' : 'annotée');
 export const ENTREES_DOCUMENT = [
   { id: 'pdfAnnote', label: (d) => `Exporter ${art(d)} ${d.court} ${annote(d)}`, icon: 'upload', raccourci: cmd('P'), aide: 'Un PDF avec toutes les annotations de ce document' },
+  // (09/12) le PDF d'origine, sans rien dessus (ni surlignage, ni boîte, ni page ajoutée)
+  { id: 'pdfVierge', label: (d) => `Exporter ${art(d)} ${d.court} sans annotations`, icon: 'filePdf', aide: 'Le PDF d’origine, tel qu’importé, sans rien noter dessus' },
   { id: 'formats', label: () => 'Autres formats', icon: 'ext', choix: [{ id: 'md', label: '.md', aide: 'Texte en Markdown' }, { id: 'png', label: 'PNG par page', aide: 'Une image par page (avec annotations), dans un .zip' }] },
   { id: 'exportIA', label: () => 'Export spécial IA…', icon: 'layers', raccourci: cmd('Maj+E'), aide: 'Visuel avec repères + JSON, notions, cours complet, prompts' },
   { id: 'textes', label: () => 'Textes d’annotations', icon: 'list', choix: [{ id: 'exporter', label: 'Exporter', aide: 'Exporter les textes des boîtes (JSON)' }, { id: 'importer', label: 'Importer', aide: 'Importer des textes corrigés (JSON)' }], suffixe: 'JSON' },
