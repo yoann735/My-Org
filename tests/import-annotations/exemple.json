@@ -61,6 +61,7 @@
         { "t": "En dehors (zone pointillée)." }
       ],
       "fleche": {
+        "depart": [0.55, 0.15],
         "x": 0.66,
         "y": 0.52,
         "points": [[0.68, 0.48]],

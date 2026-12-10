@@ -2722,7 +2722,7 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     const src = boiteFraiche(source.id, source), dest = (editsRef.current || []).find((a) => a.id === cibleId);
     const fl = src && connecteurStocke(src, connId);
     if (!fl || !dest || dest.kind !== 'libre') return;
-    const { id, principale, boiteCible, ...reste } = fl; // eslint-disable-line no-unused-vars
+    const { id, principale, boiteCible, depart, ...reste } = fl; // eslint-disable-line no-unused-vars — (10/12) le départ exact était relatif à l'ancienne boîte
     const nouvelle = { ...reste, id: 'fl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ...(boiteCible && boiteCible !== cibleId ? { boiteCible } : {}) };
     await hist.appliquer(cmdGroupe('Flèche déplacée sur une autre boîte', [
       cmdModifier('annotations', src, { ...src, ...patchRetirer(src, connId) }, 'Flèche retirée'),
@@ -3670,7 +3670,7 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     pageEl.appendChild(d);
     const h = d.offsetHeight;
     d.remove();
-    return h > 0 ? (h * 1.04) / H : null;
+    return h > 0 ? h / H : null; // (10/12 soir) mesure exacte : les métriques sont figées (docs § Métriques)
   };
   const optsImport = () => ({ hexDe: (c) => couleurHex(c, null), ratioPage: ratioDePage, mesurer: mesurerBoite });
   /** aperçu d'un fichier collé : comptes, avertissements, empreintes, décalage proposé */

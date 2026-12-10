@@ -101,8 +101,43 @@ boîtes »), puis **Grouper** dans le bandeau ; sur un groupe, « … » › **D
 | `vers_surlignage` / `vers_contour` / `vers_boite` | la `cle` visée : la flèche y est **reliée** (comme une flèche posée à la main sur un surlignage). Sans `x`/`y`, le bout est calculé : bord du surlignage le plus proche de la boîte, point du contour le plus proche, centre de la boîte |
 | `courbe` | `true` : courbe passant par les points (sinon segments droits) |
 | `couleur_hex` | couleur de la flèche |
+| `depart` | `[x, y]` : point de départ EXACT (sur le bord de la boîte). Tracé exact : `depart` → `points` dans l'ordre → bout (`x`, `y`), en segments droits, sans raccourci. Enregistré par rapport à la boîte : il la suit quand on la déplace. Sans `depart` : la flèche part du bord de la boîte le plus proche du premier point |
 
 Une flèche reliée à un contour suit le contour quand on le déplace ou le redimensionne.
+
+## Géométrie : exacte, sans réarrangement
+
+Chaque boîte, groupe et sous-boîte est posé **exactement** à `x`, `y`, `largeur`, `hauteur` du fichier. Rien n'est
+réarrangé, sauf une sous-boîte qui chevauche vraiment la zone de texte de son groupe (colonne `gauche` / `droite`, ou
+texte du haut) : elle est décalée juste à côté / dessous (signalé dans l'aperçu). La hauteur est un minimum : une boîte
+dont le texte ne tient pas grandit vers le bas — signalé dans l'aperçu (« son texte dépasse sa hauteur »), rien n'est
+réécrit. `entete` et `largeur_entete` sont enregistrés sur le groupe : ils valent après tout déplacement,
+redimensionnement, Annuler / Rétablir et rechargement par la synchro. Déplacer un groupe translate ses sous-boîtes et
+les départs de toutes leurs flèches (positions relatives gardées).
+
+**Flèches** : toutes les flèches sont dessinées **sous** les boîtes (les boîtes sont opaques), avec un fin halo blanc :
+une flèche ne passe jamais sur un texte. Une flèche sélectionnée repasse au-dessus le temps de l'édition.
+
+## Métriques d'une boîte importée (FIGÉES — à utiliser pour calculer les positions)
+
+Unité : **px1000** = 1 px d'une page de 1000 px de large ; sur une page de largeur W (px, pt…), une valeur v vaut
+`v × W / 1000`. Ces valeurs sont celles du rendu (mesurées dans le lecteur le 10/12) et ne changent plus.
+
+| Élément | Valeur |
+|---|---|
+| Police | **Plus Jakarta Sans** (repli : system-ui, sans-serif) ; texte 400, gras 700 ; étiquette en italique |
+| Taille du texte, `taille` = N | **N px1000** (N = 12 → 12 × W / 1000) |
+| Interligne | **1,3 × N** par ligne (étiquette comprise : sa ligne fait aussi 1,3 × N) |
+| Bord | **1,5 px1000** (arrondi au pixel d'écran à l'affichage) |
+| Marges intérieures | texte à **10 px1000** du bord extérieur à gauche/droite, **8 px1000** en haut/bas (bord compris) |
+| Rayon des coins | **6 px1000** ; pas d'ombre |
+| Étiquette | **0,8 × N**, italique, `etiquette_hex` (défaut #6b7280) |
+| Titre | **N**, gras, `titre_hex` |
+| Espaces étiquette → titre → texte | **0** (paragraphes empilés, sans marge) |
+| Puces | une ligne qui commence par « • » devient un élément de liste : puce à gauche, **retrait de 1 em (= N px1000)**, les lignes suivantes s'alignent sous le texte ; **0,25 em** entre deux puces |
+| Coupure des lignes | uniquement aux espaces ordinaires ; jamais dans un mot, jamais à un insécable (U+00A0, U+2011) |
+| Hauteur d'une boîte | `2 × 8 + nombre de lignes × 1,3 × N + (puces − 1) × 0,25 × N` px1000, au minimum `hauteur` |
+| Colonne d'en-tête d'un groupe | largeur = `largeur_entete × (largeur − 2 × 1,5 px1000)`, mêmes marges (10 / 8) à l'intérieur |
 
 ## Typographie
 
@@ -148,7 +183,7 @@ Les boîtes importées ont le gabarit « carte » des boîtes faites à la main,
   images, « ? », blocs remplacés et annotations des pages ajoutées ne sont pas exportés (le panneau en donne le compte).
 - Pas disponible pour un document créé dans l'app ni pour une fiche HTML (pages sans numéro de PDF).
 - L'export PDF annoté dessine le texte des boîtes sans le gras ni l'étiquette en petit (comme pour toutes les boîtes).
-- Déplacer un groupe ne bouge ni le bout ni les points de contrôle des flèches de ses boîtes (ils visent la page).
+- Déplacer un groupe ne bouge ni le bout ni les points de contrôle des flèches (ils visent la page) ; le départ suit.
 - Export PDF : le gras / la couleur s'appliquent par paragraphe entier (un mot en gras au milieu d'une ligne y est
   en maigre) ; à l'écran, tout est fidèle.
 - Un mot très long sans espace peut dépasser d'une boîte étroite (il n'est jamais coupé).
@@ -226,6 +261,7 @@ flèche vers un surlignage (avec et sans `x`/`y`), flèche vers un contour, cont
         { "t": "En dehors (zone pointillée)." }
       ],
       "fleche": {
+        "depart": [0.55, 0.15],
         "x": 0.66,
         "y": 0.52,
         "points": [[0.68, 0.48]],

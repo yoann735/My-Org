@@ -807,3 +807,19 @@ html.mr-glisse, html.mr-glisse * { cursor: grabbing !important; }
 /* (10/12 soir) boîtes importées : jamais de mot coupé en fin de ligne (pas de césure, pas de coupure dans un mot) ;
    les insécables du texte (U+00A0, U+2011) font le reste */
 .pdfr-page .note-box.sans-cesure .nb-body, .pdfr-page .note-box.sans-cesure .ProseMirror { overflow-wrap: normal; word-wrap: normal; word-break: normal; hyphens: manual; -webkit-hyphens: manual; }
+/* (10/12 soir) TOUTES LES FLÈCHES SOUS LES BOÎTES (boîtes opaques) : une flèche ne passe jamais sur un texte ; fin
+   halo blanc pour la détacher de la page. Une flèche sélectionnée repasse au-dessus le temps de l'édition. */
+.pdfr-page .note-box { z-index: 2; }
+.pdfr-page .note-box.groupe.en-geste { z-index: 2 !important; }
+.pdfr-page .nb-fleche:has(.nb-conn.sel) { z-index: 3; }
+.pdfr-page .nb-fleche :is(.nb-conn-trait, .nb-conn-tete) { filter: drop-shadow(0 0 0.8px #fff) drop-shadow(0 0 0.8px #fff); }
+/* boîtes importées : métriques FIXES (docs/format-import-annotations.md § Métriques) — coins 6 px d'une page de 1000 px */
+.pdfr-page .note-box.carte.sans-cesure { --carte-r: calc(var(--lp) * 0.6); border-radius: var(--carte-r); box-shadow: none; }
+/* (10/12 soir) MÉTRIQUES FIGÉES DES BOÎTES IMPORTÉES (docs/format-import-annotations.md § Métriques) — toutes en
+   fonction de la largeur de page W (--lp = W/100) : NE PLUS CHANGER, Claude calcule ses positions avec elles. */
+.pdfr-page .note-box.carte.sans-cesure .nb-body { line-height: 1.3; font-weight: 400; }
+.pdfr-page .note-box.carte.sans-cesure .nb-body :is(p, li, ul) { margin: 0; }
+.pdfr-page .note-box.carte.sans-cesure .nb-body ul { padding-left: 1em; list-style: disc outside; }
+.pdfr-page .note-box.carte.sans-cesure .nb-body li + li { margin-top: 0.25em; }
+.pdfr-page .note-box.carte.sans-cesure .nb-body li::marker { color: currentColor; }
+.pdfr-page .note-box.carte.sans-cesure .nb-body strong { font-weight: 700; }

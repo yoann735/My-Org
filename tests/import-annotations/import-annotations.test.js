@@ -127,7 +127,7 @@ describe('aller-retour export → import', () => {
     const trait = { ...newTrait({ ficheId: 'f1', page: 2, points: [[0.1, 0.1], [0.2, 0.3], [0.3, 0.2]], couleur: 'rouge' }), rendu: 'cr', ep1000: 3 };
     const hl = newHighlight({ ficheId: 'f1', page: 2, texte: 'atlas', couleur: 'jaune', rects: [{ x: 0.1, y: 0.1, width: 0.1, height: 0.02 }] });
     const doc = exporter([hl], [main, trait]);
-    expect(doc.boites[0].contenu).toEqual(liste); // liste : contenu brut gardé
+    expect(doc.boites[0].texte).toEqual([{ t: '• un' }]); // (10/12 soir) une liste à puces simple s'écrit « • … » (et revient en liste)
     const r = reimporter(doc);
     const b = r.annotations.find((a) => a.kind === 'libre');
     for (const k of ['x', 'y', 'width', 'height', 'couleur', 'content', 'page']) expect(b[k]).toEqual(main[k]);
@@ -195,7 +195,7 @@ describe('groupes : le texte du groupe n’est jamais recouvert (10/12 soir)', (
     expect(g.entete).toBe('haut');
     const bas = g.y + hTexte(g, g.width);
     for (const x of e) { expect(x.y).toBeGreaterThanOrEqual(bas); expect(x.y + x.height).toBeLessThanOrEqual(g.y + g.height + 1e-9); }
-    expect(r.notes[0]).toMatch(/2 sous-boîtes décalées hors du texte du groupe \(dessous\)/);
+    expect(r.notes.join(' ')).toMatch(/2 sous-boîtes décalées hors du texte du groupe \(dessous\)/);
   });
   it('« gauche » : colonne de texte à gauche, sous-boîtes à côté', () => {
     const { g, e } = parts(construire(doc('gauche', { largeur_entete: 0.3 })));
@@ -243,5 +243,30 @@ describe('couleurs du fichier et typographie (10/12 soir)', () => {
     expect(exp.boites[0]).toMatchObject({ fond_hex: '#eef4fb', bord_hex: '#2563eb', texte_hex: '#111827', titre_hex: '#1e3a8a', etiquette_hex: '#64748b', fleche: expect.objectContaining({ couleur_hex: '#dc2626' }) });
     const deux = A.construireImport(A.lireAnnotations(JSON.stringify(exp)).doc, fab, { ...OPTS, genId });
     expect(sansIds(deux.annotations)).toEqual(sansIds(r.annotations));
+  });
+});
+
+describe('géométrie exacte et départ des flèches (10/12 soir)', () => {
+  const d = A.lireAnnotations(JSON.stringify({ format: 'medrevise-annotations', version: 1, boites: [
+    { cle: 'g', type: 'groupe', page: 1, x: 0.133, y: 0.4915, largeur: 0.3628, hauteur: 0.1014, entete: 'gauche', largeur_entete: 0.347, titre: 'Compartiment', fleche: { depart: [0.133, 0.5256], x: 0.32, y: 0.27, points: [[0.1149, 0.5256], [0.1149, 0.27]] } },
+    { cle: 'a', type: 'boite', parent: 'g', page: 1, x: 0.2745, y: 0.4974, largeur: 0.0983, hauteur: 0.0894, titre: 'Muscle', fleche: { depart: [0.3482, 0.4915], x: 0.399, y: 0.2821 } },
+  ] })).doc;
+  const r = A.construireImport(d, fab, { ...OPTS, genId, ratioPage: () => 0.75 });
+  const [g, a] = r.annotations;
+  it('positions du fichier gardées telles quelles (la sous-boîte ne touche pas la colonne de texte)', () => {
+    expect(g).toMatchObject({ x: 0.133, y: 0.4915, width: 0.3628 });
+    expect(a).toMatchObject({ x: 0.2745, y: 0.4974, width: 0.0983, height: 0.0894 });
+  });
+  it('départ enregistré par rapport à la boîte ; tracé exact départ → points → bout', async () => {
+    expect(g.fleches[0].depart).toEqual({ dx: 0, dy: 0.0341 });
+    expect(a.fleches[0].depart).toEqual({ dx: 0.0737, dy: -0.0059 });
+    const { sommetsConnecteur } = await import('../../src/medrevise/pdf/flechesGeo.js');
+    const pts = sommetsConnecteur({ x: 133, y: 491.5, w: 362.8, h: 100 }, g.fleches[0], 1000, 1000);
+    expect(pts.map((p) => [+p.x.toFixed(1), +p.y.toFixed(1)])).toEqual([[133, 525.6], [114.9, 525.6], [114.9, 270], [320, 270]]);
+  });
+  it('export : le départ revient en absolu, à l’identique', () => {
+    const exp = A.construireExport({ pages: [1], highlights: [], annotations: r.annotations, connecteursDe }).doc;
+    expect(exp.boites.find((b) => b.type === 'groupe').fleche.depart).toEqual([0.133, 0.5256]);
+    expect(exp.boites.find((b) => b.type === 'groupe')).toMatchObject({ entete: 'gauche', largeur_entete: 0.347 });
   });
 });

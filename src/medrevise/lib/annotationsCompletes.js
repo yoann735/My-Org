@@ -53,7 +53,7 @@ export const typo = (s) => String(s).replace(/« /g, '«\u00a0').replace(/ »/g,
   // un trait d'union ENTRE DEUX LETTRES (« ilio-psoas ») devient insécable : le mot n'est jamais coupé en fin de ligne
   .replace(/(\p{L})-(?=\p{L})/gu, '$1\u2011');
 /** champs de style d'une flèche recopiés tels quels (`style`) */
-const CHAMPS_STYLE_FLECHE = ['type', 'pointes', 'trait', 'epaisseur', 'couleur', 'ep1000', 'geo'];
+const CHAMPS_STYLE_FLECHE = ['type', 'pointes', 'trait', 'epaisseur', 'couleur', 'ep1000', 'geo', 'depart'];
 /** champs de rendu d'un trait (`rendu`) */
 const CHAMPS_RENDU_TRAIT = ['mode', 'opacite', 'ep1000', 'epaisseurL', 'epaisseur', 'rendu'];
 
@@ -272,8 +272,38 @@ export function contenuBoite({ etiquette = null, titre = null, texte = [], taill
   // le titre : en gras, dans sa couleur (`titre_hex`) quand le fichier en donne une
   if (titre) content.push(...paragraphesDe([{ t: String(titre), gras: true, ...(hexOk(titreHex) ? { couleur: titreHex } : {}) }]));
   const runs = Array.isArray(texte) ? texte : typeof texte === 'string' ? [{ t: texte }] : [];
-  if (runs.length) content.push(...paragraphesDe(runs));
+  if (runs.length) content.push(...avecPuces(paragraphesDe(runs)));
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
+}
+
+/* (10/12 soir) PUCES : des paragraphes consécutifs qui commencent par « • » deviennent une LISTE à puces (retrait
+   suspendu : les lignes suivantes s'alignent sous le texte, pas sous la puce) ; l'export les redonne en « • … » */
+const PUCE = /^•[\s\u00a0]+/;
+function avecPuces(paras) {
+  const out = [];
+  for (const p of paras) {
+    const n0 = p.content && p.content[0];
+    if (!n0 || n0.type !== 'text' || !PUCE.test(n0.text)) { out.push(p); continue; }
+    const reste = n0.text.replace(PUCE, '');
+    const item = { type: 'listItem', content: [{ type: 'paragraph', content: [...(reste ? [{ ...n0, text: reste }] : []), ...p.content.slice(1)] }] };
+    const prec = out[out.length - 1];
+    if (prec && prec.type === 'bulletList') prec.content.push(item); else out.push({ type: 'bulletList', content: [item] });
+  }
+  return out;
+}
+/** l'inverse (export) : une liste à puces simple redevient des paragraphes « • … » ; autre chose : inchangé */
+function sansPuces(nodes) {
+  const out = [];
+  for (const n of nodes || []) {
+    const simple = n && n.type === 'bulletList' && (n.content || []).every((li) => li.type === 'listItem' && (li.content || []).length === 1 && li.content[0].type === 'paragraph');
+    if (!simple) { out.push(n); continue; }
+    for (const li of n.content) {
+      const c = li.content[0].content || [];
+      const n0 = c[0];
+      out.push({ type: 'paragraph', content: n0 && n0.type === 'text' ? [{ ...n0, text: '• ' + n0.text }, ...c.slice(1)] : [{ type: 'text', text: '• ' }, ...c] });
+    }
+  }
+  return out;
 }
 
 /* forme canonique (marques triées, attrs vides retirés) pour comparer deux contenus */
@@ -331,7 +361,7 @@ const fusionner = (runs) => {
  * seulement si la réécriture par contenuBoite ne redonne pas exactement le même contenu (listes, tailles, polices…).
  */
 export function decrireContenu(content, taille = TAILLE_DEFAUT) {
-  const paras = (content && content.content) || [];
+  const paras = sansPuces((content && content.content) || []);
   const lus = paras.map((p) => {
     // paragraphe d'étiquette : tout en italique gris, à la taille d'étiquette
     if (p && p.type === 'paragraph' && (p.content || []).length && p.content.every((n) => n.type === 'text' && (n.marks || []).length === 2
@@ -570,7 +600,9 @@ export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nb
       }
       if (!pt) continue;
       const points = (f.points || []).filter(pointOk).map(([x, y]) => ({ x: borne01(x), y: borne01(y) }));
-      fleches.push(appliquer({ id: idFleche(), geo: 3, ep1000: epFleche, ...(f.courbe ? { type: 'souple' } : {}), ...(hexOk(f.couleur_hex) ? { couleur: f.couleur_hex } : {}), ...pt, texte: typeof f.texte === 'string' ? f.texte : null, ...(points.length ? { points } : {}), ...cible },
+      // (10/12 soir) `depart` [x, y] : point de départ EXACT, enregistré par rapport à la boîte (il la suit)
+      const depart = pointOk(f.depart) ? { dx: r5(f.depart[0] - rec.x), dy: r5(f.depart[1] - rec.y) } : null;
+      fleches.push(appliquer({ id: idFleche(), geo: 3, ep1000: epFleche, ...(f.courbe ? { type: 'souple' } : {}), ...(hexOk(f.couleur_hex) ? { couleur: f.couleur_hex } : {}), ...(depart ? { depart } : {}), ...pt, texte: typeof f.texte === 'string' ? f.texte : null, ...(points.length ? { points } : {}), ...cible },
         f.style, CHAMPS_STYLE_FLECHE));
     }
     if (fleches.length) rec.fleches = fleches;
@@ -578,12 +610,14 @@ export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nb
   /* (10/12 soir) GROUPES : leurs sous-boîtes sortent de la zone de texte du groupe, qui s'agrandit pour les contenir.
      `mesurer(boite, largeur)` (lecteur) : la hauteur RÉELLE du texte à cette largeur ; sinon une estimation. */
   const notes = [];
-  // une boîte plus haute que prévu par le fichier (texte plus long) : sa hauteur réelle, mesurée par le lecteur
+  /* (10/12 soir) GÉOMÉTRIE EXACTE : chaque boîte garde x, y, largeur, hauteur du fichier. Une boîte dont le texte ne
+     tient pas dans sa hauteur grandit à l'écran (hauteur = un minimum) : c'est signalé ici, rien n'est réécrit. */
   if (mesurer) {
-    for (const r of annotations) {
-      if (r.kind !== 'libre' || r.groupe || estObjet((ordre.find((b) => recDe.get(b) === r) || {}).rendu)) continue;
+    for (const b of ordre) {
+      const r = recDe.get(b);
+      if (!r || r.groupe || estObjet(b.rendu)) continue;
       const m = mesurer(r, r.width);
-      if (num(m) && m > r.height) r.height = r5(m);
+      if (num(m) && m > r.height * 1.02) notes.push(`Boîte ${b.cle || ''} : son texte dépasse sa hauteur (${Math.round((m / r.height - 1) * 100)} % de plus) — elle s'agrandit vers le bas.`);
     }
   }
   const hauteur = (g) => (largeur) => { const m = mesurer ? mesurer(g, largeur) : null; return num(m) && m > 0 ? m : estimerHauteurTexte(g.content, largeur, { taille: g.taille1000 || tailleDefaut, ratio: ratioPage(g.page) }); };
@@ -597,14 +631,7 @@ export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nb
     const avant = { x: g.x, y: g.y, width: g.width, height: g.height };
     Object.assign(g, r.groupe);
     for (const e of enfants) Object.assign(e, r.enfants.get(e.id));
-    // une boîte voisine (hors du groupe) que le groupe AGRANDI recouvrirait descend juste sous lui
-    for (const v of annotations) {
-      if (v.kind !== 'libre' || v.page !== g.page || v.id === g.id || v.parentId === g.id || !chevauche(v, { x: g.x, y: g.y, w: g.width, h: g.height }) || chevauche(v, { x: avant.x, y: avant.y, w: avant.width, h: avant.height })) continue;
-      const dy = r5(g.y + g.height + ECART_GROUPE - v.y);
-      v.y = r5(v.y + dy);
-      for (const e of annotations) if (e.parentId === v.id) e.y = r5(e.y + dy); // un groupe voisin descend avec ses sous-boîtes
-      notes.push(`Boîte ${[...boites].find(([, x]) => x === v)?.[0] || ''} descendue sous le groupe ${b.cle || ''} agrandi.`);
-    }
+    if (avant.height !== g.height || avant.width !== g.width) notes.push(`Groupe ${b.cle || ''} : agrandi pour contenir son texte ou une sous-boîte décalée.`);
     if (r.decales.length) notes.push(`Groupe ${b.cle || ''} : ${r.decales.length} sous-boîte${r.decales.length > 1 ? 's' : ''} décalée${r.decales.length > 1 ? 's' : ''} hors du texte du groupe${g.entete === 'haut' ? ' (dessous)' : ' (à côté)'}.`);
   }
   return { highlights, annotations, notes };
@@ -666,6 +693,7 @@ export function construireExport({ document = '', pages = [], textes = new Map()
       if (c.texte) o.texte = c.texte;
       // tous les champs de style, `null` pour un absent : une flèche d'avant (sans `geo`, sans `ep1000`) se réimporte telle quelle
       if (hexOk(c.couleur)) o.couleur_hex = c.couleur;
+      if (c.depart && num(c.depart.dx) && num(c.depart.dy)) o.depart = [pt5(b.x + c.depart.dx), pt5(b.y + c.depart.dy)];
       o.style = tousChamps(c, CHAMPS_STYLE_FLECHE);
       return o;
     });

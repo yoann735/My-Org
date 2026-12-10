@@ -135,6 +135,11 @@ export function sommetsConnecteur(cadre, c, W, H, k = 1, points = null, cadreCib
     return debut && fin ? [debut, ...inter, fin] : null;
   }
   const cible = { x: c.x * W, y: c.y * H };
+  /* (10/12 soir) DÉPART EXACT (`depart` { dx, dy } : fractions de page depuis le coin haut gauche de la boîte, donc il
+     suit la boîte) : tracé exact départ → points → bout (x, y), sans raccourci (import « medrevise-annotations ») */
+  if (c.depart && Number.isFinite(c.depart.dx) && Number.isFinite(c.depart.dy)) {
+    return [{ x: cadre.x + c.depart.dx * W, y: cadre.y + c.depart.dy * H }, ...inter, cible];
+  }
   const debut = bordVers(cadre, inter[0] || cible);
   if (!debut) return null;
   const prec = inter[inter.length - 1] || debut;
