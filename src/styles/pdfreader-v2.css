@@ -823,3 +823,6 @@ html.mr-glisse, html.mr-glisse * { cursor: grabbing !important; }
 .pdfr-page .note-box.carte.sans-cesure .nb-body li + li { margin-top: 0.25em; }
 .pdfr-page .note-box.carte.sans-cesure .nb-body li::marker { color: currentColor; }
 .pdfr-page .note-box.carte.sans-cesure .nb-body strong { font-weight: 700; }
+/* (10/12 soir) un GROUPE est un fond : il reste SOUS les flèches (même niveau, avant elles dans la page), pour qu'on voie
+   d'où partent les flèches de ses sous-boîtes ; les boîtes ordinaires restent au-dessus des flèches */
+.pdfr-page .note-box.groupe, .pdfr-page .note-box.groupe.en-geste { z-index: 1 !important; }

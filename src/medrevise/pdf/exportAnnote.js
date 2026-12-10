@@ -525,9 +525,10 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
         flèche par-dessus. Toujours le calque le plus haut. */
   // (10/12 soir) DEUX PASSES : toutes les flèches d'abord, puis toutes les boîtes — une flèche ne passe jamais sur une
   // autre boîte (comme à l'écran, où elles sont toutes dessous)
-  for (const passe of ['fleches', 'boites']) for (const b of par.boite) {
+  // (10/12 soir) trois passes : les GROUPES (des fonds), puis toutes les flèches, puis les autres boîtes
+  for (const passe of ['groupes', 'fleches', 'boites']) for (const b of par.boite.filter((x) => (passe === 'fleches' ? true : passe === 'groupes' ? !!x.groupe : !x.groupe))) {
     const page = pageDe(b.page);
-    if (!page) { if (passe === 'boites') bilan.ignores += 1; continue; }
+    if (!page) { if (passe !== 'fleches') bilan.ignores += 1; continue; }
     const { W, H } = dims(page);
     const { pad, x, w, h, top, lignes, lh, tb, lignesR, xT } = geoBoite(b, W, H);
     const fond = hexVersRgb(couleurHex(b.couleur));
