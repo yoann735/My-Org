@@ -523,9 +523,11 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
   /* 8. BOÎTES — EXPORTÉES OUVERTES (même celles réduites en pastille dans le
         lecteur), à leur place, assez hautes pour tout leur texte ; puis épingle et
         flèche par-dessus. Toujours le calque le plus haut. */
-  for (const b of par.boite) {
+  // (10/12 soir) DEUX PASSES : toutes les flèches d'abord, puis toutes les boîtes — une flèche ne passe jamais sur une
+  // autre boîte (comme à l'écran, où elles sont toutes dessous)
+  for (const passe of ['fleches', 'boites']) for (const b of par.boite) {
     const page = pageDe(b.page);
-    if (!page) { bilan.ignores += 1; continue; }
+    if (!page) { if (passe === 'boites') bilan.ignores += 1; continue; }
     const { W, H } = dims(page);
     const { pad, x, w, h, top, lignes, lh, tb, lignesR, xT } = geoBoite(b, W, H);
     const fond = hexVersRgb(couleurHex(b.couleur));
@@ -536,7 +538,7 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
        boîte, par ses points de contrôle, jusqu'au rond de la cible ; repère « écran » (y vers le bas) posé par
        drawSvgPath ; échelle 0,75 : trait de 1,5 pt comme avant */
     const cadre = { x, y: H - top, w, h };
-    for (const c of connecteursDe(b)) {
+    if (passe === 'fleches') for (const c of connecteursDe(b)) {
       // (21/10) flèche harmonisée : la proportion de l'écran (1,5 px à 160 % = 1,5 / 1,6 pt), la couleur de la boîte,
       // un bout rattaché à une boîte (`boiteCible`) finit au bord de celle-ci ; flèches d'avant : leur rendu d'alors
       const harmo = harmonisee(c), kc = harmo ? K_PDF : 0.75;
@@ -548,6 +550,7 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
       dessinerFlechePdf(page, pts, st, larg, geoPointe(c, larg, { k: kc }), st.couleur ? hexVersRgb(couleurHex(st.couleur, '#444444')) : defaut, { x: 0, y: H });
       bilan.fleches += 1;
     }
+    if (passe === 'fleches') continue;
     // bouts des flèches supplémentaires : leur petit rond (plus bas), comme avant
     const autres = (b.fleches || []).filter((fl) => fl && Number.isFinite(fl.x) && Number.isFinite(fl.y)).map((fl) => ({ x: fl.x * W, y: H - fl.y * H }));
     // 09/10 : fond choisi par boîte (transparent / teinté / plein) ; sans `fond` : rendu d'avant

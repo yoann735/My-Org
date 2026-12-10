@@ -37,7 +37,7 @@ import { contientTailles, contenuSansTailles } from '../lib/taillesTexte.js';
 import { lisser3, arrondirPoints, cheminCatmull, cheminDroit, cheminTrait, densifier, morceauxHors, OPACITE_SURLIGNEUR_CRAYON } from './crayon.js';
 import { suivreImage } from './attaches.js';
 import { FAMILLES_BOITES, champsFamille } from '../lib/palette.js';
-import { agencerGroupe, LARGEUR_ENTETE } from '../lib/annotationsCompletes.js';
+import { agencerGroupe, LARGEUR_ENTETE, eclaircir } from '../lib/annotationsCompletes.js';
 import { Icon } from '../../shared/Icon.jsx';
 import { outputScaleFor } from './pdfjsSetup.js';
 import { cleRendu, lireRendu, lireRenduProche, garderRendu, planifierRendu, alignerCanvas } from './rendusPages.js';
@@ -1128,6 +1128,9 @@ export function styleFondBoite(boite, fondNoir = false) {
   const hex = couleurHex(boite.couleur);
   // (10/12 soir) couleurs données en hex (import « medrevise-annotations », familles de la palette) : fond OPAQUE
   if (boite.fondHex) return { background: boite.fondHex, borderColor: boite.bordHex || hex, color: boite.couleurTexte || '#16162a' };
+  // (10/12 soir) boîte importée AVANT les fonds opaques (source « claude », teintée) : fond clair opaque de sa couleur,
+  // pour que les flèches, dessinées dessous, ne se voient jamais à travers son texte
+  if (boite.source === 'claude' && (boite.fond === 'teinte' || boite.parentId)) return { background: eclaircir(hex), borderColor: hex, color: boite.couleurTexte || '#16162a' };
   if (!boite.fond) return { background: avecAlpha(hex, opaciteFondBoite(boite.couleur)), ...(opaciteFondBoite(boite.couleur) < 0.9 ? { borderColor: hex } : {}) };
   const n = parseInt(hex.slice(1), 16);
   const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
