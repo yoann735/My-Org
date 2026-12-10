@@ -141,6 +141,8 @@ import { RemplacerDocument } from './RemplacerDocument.jsx';
 import { compterAnnotations, pagesDuFichier } from '../lib/remplacerDocument.js';
 import { verifierFichiers, avecVerrou, importerPrincipal, principalDe } from '../lib/fichiersCours.js';
 import { PanneauTextesAnnotations } from './TextesAnnotations.jsx';
+import { PanneauAnnotationsCompletes } from './AnnotationsCompletes.jsx';
+import { lireAnnotations, apercuImport, controlerEmpreintes, chercherDecalage, construireImport, construireExport as exportAnnotationsCompletes, importsPresents, nouvelImportId, resumeTotal, suiveursDuGroupe, cadreGroupe, flechesSuivantTrait } from '../lib/annotationsCompletes.js';
 import { PanneauExportIA } from './ExportIA.jsx';
 import { preparerSourceIA, pngsIA } from './exportIA.js';
 import { creerZip } from '../lib/zipSimple.js';
@@ -2100,9 +2102,11 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     const direct = (fn, id, choix) => (affiche ? { onClick: fn } : viaBascule(id, choix));
     if (type === 'html' || !type) {
       const n = { indispo: type ? 'Non disponible pour une fiche HTML' : 'Ce cours n’a pas de diapo' };
-      return { pdfAnnote: n, pdfVierge: n, formats: n, exportIA: n, textes: n, ocr: n };
+      return { pdfAnnote: n, pdfVierge: n, formats: n, exportIA: n, textes: n, importComplet: n, exportComplet: n, ocr: n };
     }
     const textes = { choix: { exporter: direct(() => setPanneauTextes('exporter'), 'textes', 'exporter'), importer: direct(() => setPanneauTextes('importer'), 'textes', 'importer') } };
+    // (10/12) annotations complètes (lib/annotationsCompletes.js) : pages d'un PDF seulement
+    const completes = { importComplet: direct(() => setPanneauComplet('importer'), 'importComplet'), exportComplet: direct(() => setPanneauComplet('exporter'), 'exportComplet') };
     if (type === 'document') {
       return {
         pdfAnnote: direct(() => setExportPages({ type: 'doc' }), 'pdfAnnote'),
@@ -2110,6 +2114,7 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
         pdfVierge: { indispo: 'Un document créé dans l’app n’a pas de PDF d’origine' },
         exportIA: { indispo: 'Non disponible pour un document créé dans l’app' },
         textes,
+        importComplet: { indispo: 'Pour une diapo ou une fiche PDF seulement' }, exportComplet: { indispo: 'Pour une diapo ou une fiche PDF seulement' },
         ocr: { indispo: 'Un document créé dans l’app est déjà du texte' },
         miseEnPage: direct(() => setMiseEnPage(true), 'miseEnPage'),
         historique: direct(() => setHistoriqueOuvert(true), 'historique'),
@@ -2120,7 +2125,7 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
       pdfVierge: direct(() => { if (!exporting) setExportPages({ type: 'vierge' }); }, 'pdfVierge'),
       formats: { choix: { md: direct(() => setExportPages({ type: 'md' }), 'formats', 'md'), png: direct(() => setExportPages({ type: 'png' }), 'formats', 'png') } },
       exportIA: direct(() => setPanneauExportIA(true), 'exportIA'),
-      textes,
+      textes, ...completes,
       ocr: affiche ? (pdfIdActif ? { onClick: () => setDetailOcr(true), etat: libelleOcr().replace('Reconnaissance de texte : ', '').replace(/ \(PDF déjà en texte\)$/, '') } : { indispo: 'Diapo pas encore chargée' }) : viaBascule('ocr'),
       historique: direct(() => setHistoriqueOuvert(true), 'historique'),
     };
@@ -2702,7 +2707,11 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     const actuel = boiteFraiche(avant.id, avant);
     if (!actuel) return;
     const fixe = apres.largeurFixe && !actuel.largeurFixe ? { largeurFixe: true } : {};
-    await hist.appliquer(cmdModifier('annotations', { ...actuel, ...GEO(avant) }, { ...actuel, ...GEO(apres), ...fixe }, libelle));
+    const cmd = cmdModifier('annotations', { ...actuel, ...GEO(avant) }, { ...actuel, ...GEO(apres), ...fixe }, libelle);
+    // (10/12) un GROUPE déplacé emmène ses sous-boîtes (même translation) — une seule entrée d'Annuler
+    const suivent = actuel.groupe && (avant.width === apres.width && avant.height === apres.height)
+      ? suiveursDuGroupe({ ...actuel, ...GEO(avant) }, apres, (editsRef.current || []).map((a) => boiteFraiche(a.id, a) || a)) : [];
+    await hist.appliquer(suivent.length ? cmdGroupe(libelle, [cmd, ...suivent.map(({ avant: av, apres: ap }) => cmdModifier('annotations', av, ap, libelle))]) : cmd);
   };
   /* Modification générique d'une boîte (repli, ancre, flèche…) : repart de la
      version la plus fraîche (texte en attente compris) et passe par l'historique —
@@ -2759,7 +2768,10 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
   // (21/10) un trait sélectionné : déplacé, redimensionné, recoloré, épaisseur changée — une entrée d'Annuler par geste
   const modifierTrait = async (avant, apres, libelle) => {
     const actuel = (editsRef.current || []).find((a) => a.id === avant.id) || avant;
-    await hist.appliquer(cmdModifier('annotations', actuel, { ...actuel, ...apres }, libelle));
+    const cmd = cmdModifier('annotations', actuel, { ...actuel, ...apres }, libelle);
+    // (10/12) CONTOUR déplacé ou redimensionné : le bout des flèches qui le visent (traitId) suit
+    const suivent = apres.points ? flechesSuivantTrait(actuel, apres.points, (editsRef.current || []).map((a) => boiteFraiche(a.id, a) || a)) : [];
+    await hist.appliquer(suivent.length ? cmdGroupe(libelle, [cmd, ...suivent.map(({ avant: av, apres: ap }) => cmdModifier('annotations', av, ap, libelle))]) : cmd);
   };
   const creerTrait = async ({ page, points, mode = 'dessin', rendu = 'cr' }) => {
     if (!points || points.length < 2) return;
@@ -3621,6 +3633,119 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     return { ok: true, texte: n ? `${n} boîte${n > 1 ? 's' : ''} en ${v}.` : `Tout est déjà en ${v}.` };
   };
 
+  /* ---- ANNOTATIONS COMPLÈTES (10/12, lib/annotationsCompletes.js, docs/format-import-annotations.md) ----
+     Fichier › « Annotations complètes » : importer un fichier « medrevise-annotations » (boîtes, groupes, flèches,
+     surlignages, contours) en annotations ordinaires — tout l'import = UNE entrée d'Annuler —, exporter dans le même
+     format, et retirer un import. « page » du fichier = numéro de page du PDF (1 = la première). */
+  const [panneauComplet, setPanneauComplet] = useState(null); // null | 'importer' | 'exporter' | 'imports'
+  const textePage = async (n) => {
+    if (!pdfDoc || typeof n !== 'number' || n < 1 || n > numPages) return null;
+    if (!textMapCache.current[n]) textMapCache.current[n] = await computePageTextMap(pdfDoc, n, ocrPagePour(n));
+    return textMapCache.current[n].map((it) => it.str).join(' ');
+  };
+  const textesPages = async (liste) => {
+    const m = new Map();
+    for (const n of liste) { const t = await textePage(n); if (t != null) m.set(n, t); }
+    return m;
+  };
+  const couleurValide = (c) => couleurHex(c, null) != null;
+  /** aperçu d'un fichier collé : comptes, avertissements, empreintes, décalage proposé */
+  const analyserComplet = async (brut, decalage = 0) => {
+    const lu = lireAnnotations(brut);
+    if (lu.erreur) return { erreur: lu.erreur };
+    const doc = lu.doc;
+    const pagesFichier = [...new Set([...(doc.pages || []).map((p) => p.page)])];
+    const textes = await textesPages(pagesFichier.map((p) => p + decalage));
+    const empreintes = controlerEmpreintes(doc, textes, decalage);
+    let propose = null;
+    if (empreintes.some((e) => !e.ok)) {
+      const tous = await textesPages(Array.from({ length: numPages }, (_, i) => i + 1));
+      propose = chercherDecalage(doc, tous, numPages);
+      if (propose && propose.decalage === decalage) propose = null;
+    }
+    return { doc, apercu: apercuImport(doc, { nbPages: numPages, decalage, couleurValide }), empreintes, propose, decalage };
+  };
+  const importerComplet = async (doc, decalage = 0) => {
+    const importId = nouvelImportId();
+    const { highlights: hs, annotations: ans } = construireImport(doc, { newNoteBox, newHighlight, newTrait },
+      { ficheId: nsAnnot, decalage, importId, nbPages: numPages, couleurValide, epFleche: lireTaille('fleche') });
+    const n = hs.length + ans.length;
+    if (!n) return { ok: false, texte: 'Rien à importer sur ce document.' };
+    if (activeEditIdRef.current) setActiveEditId(null);
+    const lib = `Import des annotations (${n})`;
+    await hist.appliquer(cmdGroupe(lib, [...hs.map((h) => cmdCreer('highlights', h, lib)), ...ans.map((a) => cmdCreer('annotations', a, lib))]));
+    const ap = apercuImport(doc, { nbPages: numPages, decalage, couleurValide });
+    const premiere = ap.parPage[0] && ap.parPage[0].page;
+    if (premiere) { const idx = indexDePage(premiere); if (idx >= 0) setTimeout(() => allerALaPageRef.current && allerALaPageRef.current(idx + 1), 60); }
+    return { ok: true, texte: `Importé : ${resumeTotal(ap.total)}. Annulable par ${RACCOURCI}Z, ou « Retirer cet import ».` };
+  };
+  const exporterComplet = async ({ de, a }, mode) => {
+    const frais = (editsRef.current || []).map((x) => (x.id === activeEditIdRef.current && editLastJson.current ? avecContenuEdite(x, editLastJson.current) : x)).filter((x) => x.ficheId === nsAnnot);
+    const pages = []; for (let n = Math.max(1, de); n <= Math.min(numPages, a); n++) pages.push(n);
+    const hsDoc = (highlights || []).filter((h) => h.ficheId === nsAnnot);
+    const utiles = new Set([...hsDoc, ...frais].filter((x) => typeof x.page === 'number').map((x) => x.page));
+    const textes = await textesPages(pages.filter((p) => utiles.has(p)));
+    const { doc, ignores } = exportAnnotationsCompletes({ document: (fiche && (fiche.titre || fiche.nom)) || '', pages, textes, highlights: hsDoc, annotations: frais, connecteursDe });
+    const nb = doc.boites.length + doc.surlignages.length + doc.contours.length + (doc.traits ? doc.traits.length : 0);
+    const json = JSON.stringify(doc, null, 2);
+    const ign = Object.entries(ignores).map(([t, k]) => `${k} ${t}${k > 1 && !t.endsWith('s') ? 's' : ''}`).join(', ');
+    const details = ign ? `Non exporté (hors format v1) : ${ign}.` : null;
+    if (mode === 'copier') {
+      try { await navigator.clipboard.writeText(json); } catch (e) { return { ok: false, texte: 'Copie refusée par le navigateur.' }; }
+      return { ok: true, texte: `JSON copié : ${nb} annotation${nb > 1 ? 's' : ''}.`, details };
+    }
+    const nom = String((fiche && fiche.titre) || 'cours').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'cours';
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const el = document.createElement('a');
+    el.href = url; el.download = `${nom}-annotations${de === 1 && a >= numPages ? '' : `-p${de}-${a}`}.json`;
+    document.body.appendChild(el); el.click(); el.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return { ok: true, texte: `Fichier exporté : ${nb} annotation${nb > 1 ? 's' : ''}.`, details };
+  };
+  const importsDuDoc = () => importsPresents((highlights || []).filter((h) => h.ficheId === nsAnnot), (editsRef.current || []).filter((a) => a.ficheId === nsAnnot));
+  const retirerImport = async (importId) => {
+    const hs = (highlights || []).filter((h) => h.ficheId === nsAnnot && h.importId === importId);
+    const ans = (editsRef.current || []).filter((a) => a.ficheId === nsAnnot && a.importId === importId).map((a) => boiteFraiche(a.id, a) || a);
+    if (!hs.length && !ans.length) return { ok: false, texte: 'Cet import n’a plus d’annotation.' };
+    if (ans.some((a) => a.id === activeEditIdRef.current)) setActiveEditId(null);
+    setSel(null);
+    const lib = 'Import retiré';
+    await hist.appliquer(cmdGroupe(lib, [...ans.map((a) => cmdSupprimer('annotations', a, lib)), ...hs.map((h) => cmdSupprimer('highlights', h, lib))]));
+    return { ok: true, texte: `${hs.length + ans.length} annotation${hs.length + ans.length > 1 ? 's' : ''} retirée${hs.length + ans.length > 1 ? 's' : ''} (annulable).` };
+  };
+  /* BOÎTES GROUPE faites à la main : Maj+clic sur des boîtes (ou « Grouper » dans le « … » de leur mini barre), puis
+     « Grouper » dans le bandeau — un groupe naît autour d'elles ; « Dégrouper » sur un groupe les libère. */
+  const [groupement, setGroupement] = useState(() => new Set());
+  const basculerGroupement = useCallback((id) => setGroupement((g) => { const n = new Set(g); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
+  const grouper = async () => {
+    const membres = [...groupement].map((id) => (editsRef.current || []).find((a) => a.id === id)).filter((a) => a && a.kind === 'libre' && !a.groupe);
+    setGroupement(new Set());
+    if (!membres.length) return;
+    const page = membres[0].page;
+    const memes = membres.filter((m) => m.page === page);
+    const geo = cadreGroupe(memes);
+    const rec = { ...newNoteBox({ ficheId: nsAnnot, page, ...geo, couleur: memes[0].couleur, fond: 'teinte' }), groupe: true, gabarit: 'carte', largeurFixe: true,
+      ...champsTaille(lireTaille('texte')), bord1000: lireTaille('bordure'), pad1000: [GRILLE.padding.x, GRILLE.padding.y] };
+    const lib = 'Groupe de boîtes';
+    await hist.appliquer(cmdGroupe(lib, [cmdCreer('annotations', rec, lib), ...memes.map((m) => { const a = boiteFraiche(m.id, m) || m; return cmdModifier('annotations', a, { ...a, parentId: rec.id }, lib); })]));
+    setSel({ id: rec.id, kind: 'boite' });
+  };
+  const degrouper = async (g) => {
+    const actuel = boiteFraiche(g.id, g);
+    if (!actuel) return;
+    const lib = 'Dégroupement';
+    const { groupe, ...sansGroupe } = actuel; // eslint-disable-line no-unused-vars
+    const enfants = (editsRef.current || []).filter((a) => a.parentId === actuel.id).map((a) => boiteFraiche(a.id, a) || a);
+    await hist.appliquer(cmdGroupe(lib, [cmdModifier('annotations', actuel, sansGroupe, lib),
+      ...enfants.map((a) => { const { parentId, ...reste } = a; return cmdModifier('annotations', a, reste, lib); })])); // eslint-disable-line no-unused-vars
+  };
+  useEffect(() => {
+    if (!groupement.size) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setGroupement(new Set()); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [groupement]);
+
   /* SÉLECTION UNIQUE : un clic ailleurs que sur un objet ou sa mini barre, Échap (hors édition et hors visée d'une
      flèche) désélectionnent ; Suppr / ⌫ supprime l'objet sélectionné, quel qu'il soit (jamais pendant une saisie) */
   const supprimerSelection = () => {
@@ -4414,6 +4539,7 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
                       onVersFlashcard={ficheCartes ? boiteVersFlashcard : null} boitesEnCarte={boitesEnCarte}
                       selection={sel} onSelection={selectionner} onTransfererFleche={transfererFleche}
                       onModifierTrait={modifierTrait}
+                      groupement={groupement} onBasculerGroupement={basculerGroupement} onDegrouper={degrouper}
                       ancrageBoiteId={ancrageBoiteId} ancrageFleche={!!(ancrage && ancrage.fleche)} ancrageSurlignage={!!(ancrage && ancrage.surlignage)} ancrageAjout={!!(ancrage && ancrage.ajout)} onDemanderAncrage={setAncrageBoiteId}
                       pageWidth={w}
                       activeEditId={activeEditId}
@@ -4535,6 +4661,18 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
         <PanneauTextesAnnotations volet={panneauTextes} pageCourante={pageCourante} nbPages={nbPagesAffichees}
           compter={compterTextes} onExporter={exporterTextes} onImporter={importerTextes} onBasculer={basculerTextes}
           onFermer={() => setPanneauTextes(null)} />
+      )}
+      {panneauComplet && (
+        <PanneauAnnotationsCompletes volet={panneauComplet} pageCourante={pageCourante} nbPages={numPages}
+          onAnalyser={analyserComplet} onImporter={importerComplet} onExporter={exporterComplet}
+          imports={importsDuDoc()} onRetirer={retirerImport} onFermer={() => setPanneauComplet(null)} />
+      )}
+      {groupement.size > 0 && (
+        <div className="ac-groupement" role="status">
+          <span>{groupement.size} boîte{groupement.size > 1 ? 's' : ''} choisie{groupement.size > 1 ? 's' : ''} · Maj+clic pour en ajouter</span>
+          <button type="button" className="btn primary sm" onClick={grouper}>Grouper</button>
+          <button type="button" className="btn sm" onClick={() => setGroupement(new Set())}>Annuler</button>
+        </div>
       )}
       {miseEnPage && modeDoc && <PanneauMiseEnPage marges={marges} onChange={changerMarges} onFermer={() => setMiseEnPage(false)} fondNoir={fondNoir} onFond={basculerFond} />}
       {avisExport && <div className="fj-avis" role="status">{avisExport}</div>}

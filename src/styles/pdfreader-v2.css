@@ -782,3 +782,25 @@ html.mr-glisse, html.mr-glisse * { cursor: grabbing !important; }
 .pdfr-page .note-box.boite-tableau:hover .btab-prise, .pdfr-page .note-box.boite-tableau.selectionnee .btab-prise { opacity: 1; }
 .pdfr-page .note-box.boite-tableau .btab-prise:active { cursor: grabbing; }
 @media (pointer: coarse) { .pdfr-page .note-box.boite-tableau .btab-prise { top: -29px; height: 16px; } }
+
+/* ---- ANNOTATIONS COMPLÈTES (10/12, pdf/AnnotationsCompletes.jsx, lib/annotationsCompletes.js) ---- */
+.ac-panneau { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 120px); overflow: auto; }
+.ac-apercu { display: grid; gap: 8px; }
+.ac-total { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.ac-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ac-table th, .ac-table td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--border); }
+.ac-table th:first-child, .ac-table td:first-child { text-align: left; }
+.ac-table th { font-weight: 500; color: var(--text-2); }
+.ac-avert { margin: 0; padding: 6px 10px 6px 22px; border-radius: 8px; font-size: 11.5px; line-height: 1.45; color: var(--text);
+  background: color-mix(in srgb, var(--warn, #f2a33a) 14%, transparent); }
+.ac-avert.fort { padding-left: 10px; background: color-mix(in srgb, var(--crit) 12%, transparent); }
+.ac-propose { margin-top: 6px; display: grid; gap: 6px; }
+.ac-plage { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.ac-plage input { width: 64px; height: 28px; padding: 0 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); color: var(--text); font: inherit; }
+.ac-import { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+/* bandeau « n boîtes choisies · Grouper » (Maj+clic sur des boîtes) */
+.ac-groupement { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px 8px 14px; border-radius: 12px; background: var(--card); color: var(--text); font-size: 12.5px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+.pdfr-page .note-box.en-groupement { outline: 2px dashed var(--accent); outline-offset: 3px; }
+/* un groupe reste SOUS ses sous-boîtes, même pendant qu'on le déplace (elles le suivent) */
+.pdfr-page .note-box.groupe.en-geste { z-index: auto !important; }

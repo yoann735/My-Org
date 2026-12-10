@@ -177,6 +177,8 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
   const etiquettes = [];
   const propre = nettoyeur(font);
   const par = separerParType([], annotations);
+  // (10/12) un GROUPE est dessiné avant (donc sous) ses sous-boîtes
+  par.boite = [...par.boite.filter((b) => b.groupe), ...par.boite.filter((b) => !b.groupe)];
   const bilan = { pagesAjoutees: 0, images: 0, surlignages: 0, traits: 0, textes: 0, questions: 0, boites: 0, fleches: 0, blocs: 0, ignores: 0 };
 
   /* 1. PAGES : même ordre que le lecteur (après la page n, les pages ajoutées
@@ -289,10 +291,14 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
     const surl = modeDuTrait(t) === 'surligneur';
     const ep = epaisseurPx(t, W, H, surl ? EPAISSEUR_SURLIGNEUR : 0.0042); // (22/10) % de la largeur, ou de la hauteur avant
     // (20/10 soir) trait v4 : courbes Catmull-Rom (`rendu: 'cr'`) comme à l'écran ; forme redressée : segments droits
-    const d = t.rendu === 'cr' ? cheminCatmull(t.points.map(([x, y]) => [(x * W) / 100, (y * H) / 100]), 100) : cheminPoints(t.points, W, H);
+    const d = (t.rendu === 'cr' ? cheminCatmull(t.points.map(([x, y]) => [(x * W) / 100, (y * H) / 100]), 100) : cheminPoints(t.points, W, H)) + (t.ferme ? ' Z' : '');
+    const bw = Math.max(surl ? 2.5 : 0.6, ep);
     page.drawSvgPath(d, {
-      x: 0, y: H, borderColor: hexVersRgb(couleurHex(t.couleur)), borderWidth: Math.max(surl ? 2.5 : 0.6, ep),
-      borderOpacity: Number.isFinite(t.opacite) ? t.opacite : (surl ? OPACITE_SURLIGNEUR : 1), borderLineCap: 1 /* rond */, ...(surl ? { blendMode: BlendMode.Multiply } : {}),
+      x: 0, y: H, borderColor: hexVersRgb(couleurHex(t.couleur)), borderWidth: bw,
+      borderOpacity: Number.isFinite(t.opacite) ? t.opacite : (surl ? OPACITE_SURLIGNEUR : 1), borderLineCap: t.pointille ? 0 : 1 /* rond */, ...(surl ? { blendMode: BlendMode.Multiply } : {}),
+      // (10/12) CONTOUR : fermé, fond très léger, pointillé (comme à l'écran)
+      ...(t.ferme && t.fond > 0 ? { color: hexVersRgb(couleurHex(t.couleur)), opacity: t.fond } : {}),
+      ...(t.pointille ? { borderDashArray: [bw * 3, bw * 2.2] } : {}),
     });
     bilan.traits += 1;
   }

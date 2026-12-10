@@ -52,7 +52,7 @@ export function translater(r, dx, dy) {
   // flèches d'une boîte : bout et points de contrôle suivent ; plus de cible (surlignage, forme, boîte)
   if (r.ancre) o.ancre = p(r.ancre);
   if (r.flechePrincipale) { const { boiteCible, ...fp } = r.flechePrincipale; o.flechePrincipale = { ...fp, ...(Array.isArray(fp.points) ? { points: fp.points.map(p) } : {}) }; } // eslint-disable-line no-unused-vars
-  if (Array.isArray(r.fleches)) o.fleches = r.fleches.map((fl) => { const { surlignageId, formeId, boiteCible, ...reste } = fl; return { ...p(reste), ...(Array.isArray(reste.points) ? { points: reste.points.map(p) } : {}) }; }); // eslint-disable-line no-unused-vars
+  if (Array.isArray(r.fleches)) o.fleches = r.fleches.map((fl) => { const { surlignageId, formeId, boiteCible, traitId, ...reste } = fl; return { ...p(reste), ...(Array.isArray(reste.points) ? { points: reste.points.map(p) } : {}) }; }); // eslint-disable-line no-unused-vars
   return o;
 }
 
@@ -72,7 +72,7 @@ export function copies(recs, { ficheId, page, dx = 0, dy = 0, point = null, genI
   return liste.map((r) => {
     const { updatedAt, retireDe, ...base } = JSON.parse(JSON.stringify(r)); // eslint-disable-line no-unused-vars
     const t = translater(base, ddx, ddy);
-    delete t.formeId; delete t.imageId; delete t.surlignageId;
+    delete t.formeId; delete t.imageId; delete t.surlignageId; delete t.parentId; delete t.importId; delete t.source; // (10/12) ni groupe ni import
     if (Array.isArray(t.fleches)) t.fleches = t.fleches.map((fl) => ({ ...fl, id: 'fl' + genId('').slice(-10) }));
     return { ...t, id: genId('an'), ficheId, page, createdAt: maintenant, ...(r.kind === 'image' ? { z: ++z } : {}) };
   });

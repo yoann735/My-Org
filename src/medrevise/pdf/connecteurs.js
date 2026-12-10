@@ -6,7 +6,7 @@
 
    Stockage historique (inchangé, rien n'est réécrit à la lecture) :
    - la flèche « principale » d'avant le 20/10 : `ancre` {x, y, texte} + `fleche: true`
-     (+ `surlignageId` / `formeId` quand elle relie un surlignage ou une forme) ;
+     (+ `surlignageId` / `formeId` quand elle relie un surlignage ou une forme ; `traitId` (10/12) : un contour) ;
    - les flèches « supplémentaires » : `fleches` [{ id, x, y, texte, surlignageId?, formeId? }].
    CONVERSION À LA LECTURE (`connecteursDe`) : la principale devient le premier connecteur de la
    liste, les autres suivent. Pure et idempotente — lire deux fois donne la même liste, et une boîte
@@ -82,17 +82,17 @@ export function patchTranslater(boite, id, dx, dy) {
     const ancre = boite.flechePrincipale && boite.flechePrincipale.boiteCible ? boite.ancre : { ...boite.ancre, ...t(boite.ancre) };
     return { flechePrincipale: fp, ancre, surlignageId: null, formeId: null };
   }
-  return { fleches: (boite.fleches || []).map((fl, i) => { if (idDe(fl, i) !== id) return fl; const { surlignageId, formeId, ...reste } = appliquer(fl, fl); return reste; }) };
+  return { fleches: (boite.fleches || []).map((fl, i) => { if (idDe(fl, i) !== id) return fl; const { surlignageId, formeId, traitId, ...reste } = appliquer(fl, fl); return reste; }) };
 }
 /** (21/10) le bout d'un connecteur rattaché à une boîte (`boiteId`) ou détaché (null, au point `point`) */
 export function patchRattacher(boite, id, boiteId, point) {
   if (id === ID_PRINCIPALE) return { ancre: { x: point.x, y: point.y, texte: point.texte || null }, surlignageId: null, formeId: null, flechePrincipale: { ...(boite.flechePrincipale || {}), boiteCible: boiteId || null } };
-  return { fleches: (boite.fleches || []).map((fl, i) => { if (idDe(fl, i) !== id) return fl; const { surlignageId, formeId, ...reste } = fl; return { ...reste, id: fl.id || id, x: point.x, y: point.y, texte: point.texte || null, boiteCible: boiteId || null }; }) };
+  return { fleches: (boite.fleches || []).map((fl, i) => { if (idDe(fl, i) !== id) return fl; const { surlignageId, formeId, traitId, ...reste } = fl; return { ...reste, id: fl.id || id, x: point.x, y: point.y, texte: point.texte || null, boiteCible: boiteId || null }; }) };
 }
 
 /** déplace le bout d'un connecteur : déplacé à la main, il n'est plus lié à un surlignage ou une forme */
 export function patchDeplacer(boite, id, point) {
   if (id === ID_PRINCIPALE) return { ancre: { x: point.x, y: point.y, texte: point.texte || null }, surlignageId: null, formeId: null };
   // le style de la flèche (points de contrôle, pointes…) est gardé ; seul le lien au surlignage / à la forme part
-  return { fleches: (boite.fleches || []).map((fl, i) => { if (idDe(fl, i) !== id) return fl; const { surlignageId, formeId, ...reste } = fl; return { ...reste, id: fl.id || id, x: point.x, y: point.y, texte: point.texte || null }; }) };
+  return { fleches: (boite.fleches || []).map((fl, i) => { if (idDe(fl, i) !== id) return fl; const { surlignageId, formeId, traitId, ...reste } = fl; return { ...reste, id: fl.id || id, x: point.x, y: point.y, texte: point.texte || null }; }) };
 }

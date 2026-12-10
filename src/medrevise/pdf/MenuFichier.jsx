@@ -49,6 +49,9 @@ export const ENTREES_DOCUMENT = [
   { id: 'formats', label: () => 'Autres formats', icon: 'ext', choix: [{ id: 'md', label: '.md', aide: 'Texte en Markdown' }, { id: 'png', label: 'PNG par page', aide: 'Une image par page (avec annotations), dans un .zip' }] },
   { id: 'exportIA', label: () => 'Export spécial IA…', icon: 'layers', raccourci: cmd('Maj+E'), aide: 'Visuel avec repères + JSON, notions, cours complet, prompts' },
   { id: 'textes', label: () => 'Textes d’annotations', icon: 'list', choix: [{ id: 'exporter', label: 'Exporter', aide: 'Exporter les textes des boîtes (JSON)' }, { id: 'importer', label: 'Importer', aide: 'Importer des textes corrigés (JSON)' }], suffixe: 'JSON' },
+  // (10/12, lib/annotationsCompletes.js) boîtes, groupes, flèches, surlignages, contours — format « medrevise-annotations »
+  { id: 'importComplet', label: () => 'Importer des annotations complètes…', icon: 'layers', aide: 'Boîtes, groupes, flèches, surlignages et contours d’un fichier JSON « medrevise-annotations » (aperçu avant import, annulable)' },
+  { id: 'exportComplet', label: () => 'Exporter les annotations complètes…', icon: 'upload', aide: 'Les annotations de toutes les pages ou d’une plage, au format « medrevise-annotations » (JSON)' },
   { id: 'ocr', label: () => 'Reconnaissance de texte…', icon: 'search', aide: 'État de la reconnaissance, couche de texte, relancer' },
   // actions propres : seulement dans la section qui les déclare
   { id: 'miseEnPage', propre: true, label: () => 'Mise en page…', icon: 'maximize', aide: 'Marges et fond de page' },

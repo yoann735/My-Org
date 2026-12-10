@@ -81,6 +81,8 @@ export function PdfPageContent({
   onReinitialiserBloc = () => {}, // (22/10) bloc remplacé — (26/10) plus de « → Tableau »
   onVersFlashcard = null, boitesEnCarte = null, // (25/10) « → Flashcard » (docs/compte-rendu-boites-tableaux.md §2)
   onImageBoite = null, // (25/10) image dans une boîte : (boite, { fichier } | { retirer }) — docs/compte-rendu-boites-tableaux.md §1
+  // (10/12, lib/annotationsCompletes.js) BOÎTES GROUPE : Maj+clic sur des boîtes = les préparer pour « Grouper » ; Dégrouper
+  groupement = null, onBasculerGroupement = null, onDegrouper = null,
 }) {
   /* surlignages posés sur les MOTS d'une image collée (`imageId` + `mots`) : dessinés par
      l'image elle-même (ils la suivent : déplacement, taille, rotation) — tout le reste de la
@@ -821,7 +823,16 @@ export function PdfPageContent({
       fin: (rc) => onModifierTrait && onModifierTrait(t, { points: arrondir5(mise(rc)) }, 'Redimension du trait') });
   };
   // surlignage relié à la boîte en cours d'écriture : il s'entoure (le lien se voit)
-  const liesActifs = new Set((boites || []).filter((b) => b.id === activeEditId && b.surlignageId).map((b) => b.surlignageId));
+  const liesActifs = new Set((boites || []).filter((b) => b.id === activeEditId || (selection && selection.id === b.id))
+    .flatMap((b) => [b.surlignageId, ...(b.fleches || []).map((f) => f.surlignageId)]).filter(Boolean));
+  /* (10/12) GROUPE EN COURS DE DÉPLACEMENT : ses sous-boîtes suivent à l'écran pendant le geste (l'écriture, elle, se
+     fait en une entrée d'Annuler au relâchement — PdfReader#majBoite) */
+  const [glisseGroupe, setGlisseGroupe] = useState(null); // { id, dx, dy }
+  const boitesVues = useMemo(() => {
+    const groupes = (boites || []).filter((b) => b.groupe), autres = (boites || []).filter((b) => !b.groupe);
+    const liste = [...groupes, ...autres]; // un groupe est dessous ses sous-boîtes (ordre du DOM)
+    return glisseGroupe ? liste.map((b) => (b.parentId === glisseGroupe.id ? { ...b, x: b.x + glisseGroupe.dx, y: b.y + glisseGroupe.dy } : b)) : liste;
+  }, [boites, glisseGroupe]);
   const liesFormes = new Set((boites || []).filter((b) => b.id === activeEditId && b.formeId).map((b) => b.formeId));
 
   return (
@@ -899,12 +910,16 @@ export function PdfPageContent({
         const rendu = (t, cle) => {
           const surl = modeDuTrait(t) === 'surligneur';
           const epPx = epaisseurPx(t, W, H, surl ? EPAISSEUR_SURLIGNEUR : 0.0042);
+          // (10/12) CONTOUR : trait fermé (polygone), pointillé, fond très léger (lib/annotationsCompletes.js)
+          const ferme = !!t.ferme && !String(t.id).includes('#');
+          const ep = Math.max(surl ? 4 : 1, epPx);
           return (
-            <path key={cle} d={cheminTrait(t, cheminLisse)} fill="none"
+            <path key={cle} d={cheminTrait(t, cheminLisse) + (ferme ? ' Z' : '')}
+              fill={ferme && t.fond > 0 ? encre(t.couleur) : 'none'} fillOpacity={ferme && t.fond > 0 ? t.fond : undefined}
               stroke={encre(t.couleur)}
               strokeOpacity={Number.isFinite(t.opacite) ? t.opacite : (surl ? OPACITE_SURLIGNEUR : 1)}
-              strokeWidth={Math.max(surl ? 4 : 1, epPx)}
-              strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              strokeWidth={ep} strokeDasharray={t.pointille ? `${(ep * 3).toFixed(1)} ${(ep * 2.2).toFixed(1)}` : undefined}
+              strokeLinecap={t.pointille ? 'butt' : 'round'} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           );
         };
         // gomme en cours : traits effacés masqués, traits coupés (gomme de zone) remplacés par leurs morceaux
@@ -924,7 +939,7 @@ export function PdfPageContent({
             {outil === 'main' && onModifierTrait && (
               <svg className="pdfr-traits-prise" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                 {visibles.map((t) => (
-                  <path key={t.id} className="sel-objet" data-trait={t.id} d={cheminTrait(t, cheminLisse)} fill="none" stroke="transparent" strokeLinecap="round" strokeLinejoin="round"
+                  <path key={t.id} className="sel-objet" data-trait={t.id} d={cheminTrait(t, cheminLisse) + (t.ferme ? ' Z' : '')} fill="none" stroke="transparent" strokeLinecap="round" strokeLinejoin="round"
                     strokeWidth={Math.max(12, epaisseurPx(t, W, H, 0.0042) + 8)} vectorEffect="non-scaling-stroke"
                     onPointerDown={(e) => { const t0 = traits.find((q) => q.id === t.id); if (t0) deplacerTrait(e, t0); }} />
                 ))}
@@ -1024,8 +1039,10 @@ export function PdfPageContent({
 
       {/* rendues APRÈS la couche de tracé : une boîte existante reste toujours
           atteignable, même l'outil « Boîte de texte » actif. */}
-      {boites.map((b) => (
+      {boitesVues.map((b) => (
         <NoteBox key={b.id} boite={b} echelle={scale} active={b.id === activeEditId}
+          onGlisserGroupe={b.groupe ? (dx, dy) => setGlisseGroupe(dx == null ? null : { id: b.id, dx, dy }) : null}
+          enGroupement={!!(groupement && groupement.has(b.id))} onBasculerGroupement={onBasculerGroupement} onDegrouper={onDegrouper}
           editor={b.id === activeEditId ? activeEditor : null}
           onActivate={onActivateEdit}
           onGeste={(enCours) => { gesteBoite.current = enCours; }}
@@ -1115,7 +1132,8 @@ function useApparition(visible, ms = 120) {
 
 function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprimer, onModifier, onApercu = null, enAncrage = false, viseSurlignage = false, viseAjout = false, onDemanderAncrage, pageWidth, pageHeight, texteProche, variante = 'boite', echelle = ECHELLE_REF, fondNoir = false, flechesInteractives = true,
   selectionne = false, onSelectionner = () => {}, selConn = null, onSelConn = () => {}, cadres = null, onCadre = null, onTransferer = null,
-  onVersFlashcard = null, enCarte = false, onImageBoite = null, outil = 'main', couleurSurligneur = 'jaune-franc', onSurlignerImage = null, surlignagesImage = EMPTY_ARRAY }) {
+  onVersFlashcard = null, enCarte = false, onImageBoite = null, outil = 'main', couleurSurligneur = 'jaune-franc', onSurlignerImage = null, surlignagesImage = EMPTY_ARRAY,
+  onGlisserGroupe = null, enGroupement = false, onBasculerGroupement = null, onDegrouper = null }) {
   /* UN SEUL REPÈRE : LA PAGE (04/10, docs/compte-rendu-zoom-annotations.md). Position,
      épingle, connecteurs ET taille sont des fractions de page. La boîte est mise en page
      à l'échelle de RÉFÉRENCE (160 % : refW × refH, police 13 px…) puis mise à l'échelle
@@ -1208,6 +1226,8 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
      (les cellules gardent tous leurs gestes) ; un simple clic sur la bande sélectionne, il n'ouvre jamais l'écriture */
   const appui = (e, parPrise = false) => {
     if (active && !parPrise) return;
+    // (10/12) Maj+clic : la boîte entre (ou sort) dans la préparation d'un groupe — rien d'autre ne se passe
+    if (e.shiftKey && onBasculerGroupement && !texteLibre && !boite.groupe && e.button <= 0) { e.stopPropagation(); e.preventDefault(); onBasculerGroupement(boite.id); return; }
     if (parPrise) { if (e.button > 0) return; e.stopPropagation(); }
     const r = rectPage(parPrise ? boiteRef.current : e.currentTarget);
     if (!r || !r.width || !r.height) return;
@@ -1215,11 +1235,12 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
     let courant = null;
     const suivi = suivrePointeur(e, {
       seuil: 4, arreter: true, glisser: !verrou,
-      move: (ev) => { if (verrou) return; courant = { ...avant, x: clamp(avant.x + (ev.clientX - x0) / r.width, 0, 0.98), y: clamp(avant.y + (ev.clientY - y0) / r.height, 0, 0.98) }; setApercu(courant); },
+      move: (ev) => { if (verrou) return; courant = { ...avant, x: clamp(avant.x + (ev.clientX - x0) / r.width, 0, 0.98), y: clamp(avant.y + (ev.clientY - y0) / r.height, 0, 0.98) }; setApercu(courant);
+        if (onGlisserGroupe) onGlisserGroupe(courant.x - avant.x, courant.y - avant.y); },
       fin: (ev, { bouge, annule }) => {
         setApercu(null); onGeste(false);
-        if (annule) return;
-        if (bouge && courant) { onMaj(avant, courant, 'Déplacement de la boîte'); if (!deja) onSelectionner(); }
+        if (annule) { if (onGlisserGroupe) onGlisserGroupe(null); return; }
+        if (bouge && courant) { onMaj(avant, courant, boite.groupe ? 'Déplacement du groupe' : 'Déplacement de la boîte'); if (onGlisserGroupe) onGlisserGroupe(null); if (!deja) onSelectionner(); }
         else if (bouge && verrou) { if (!deja) onSelectionner(); } // glisser une boîte verrouillée : rien ne bouge, rien ne s'ouvre
         else if (parPrise) { if (!deja) onSelectionner(); }
         else if (deja) activer(ev);
@@ -1489,6 +1510,13 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
     { cle: 'image-texte', icone: <Icon name="copy" size={14} />, libelle: 'Copier le texte de l’image (OCR)', onClick: copierTexteImage },
     { cle: 'image-retirer', icone: <Icon name="trash" size={14} />, libelle: 'Retirer l’image', onClick: () => onImageBoite(boite, { retirer: true }) },
   ] } : { cle: 'image', icone: icL('image'), titre: 'Image : ajouter une image dans la boîte (aussi ⌘V ou glisser-déposer sur la boîte)', onClick: choisirImage };
+  /* (10/12) BOÎTES GROUPE (lib/annotationsCompletes.js) : « Grouper » prépare un groupe avec cette boîte (Maj+clic sur les
+     autres) ; sur un groupe, « Dégrouper » libère ses sous-boîtes (le groupe redevient une boîte ordinaire) */
+  const itemsGroupe = [
+    !boite.groupe && onBasculerGroupement && { cle: 'grouper', icone: <Icon name="layers" size={14} />, libelle: enGroupement ? 'Retirer de la préparation du groupe' : 'Grouper avec d’autres boîtes (Maj+clic)',
+      titre: 'Maj+clic sur les autres boîtes, puis « Grouper » dans le bandeau', onClick: () => onBasculerGroupement(boite.id) },
+    boite.groupe && onDegrouper && { cle: 'degrouper', icone: <Icon name="layers" size={14} />, libelle: 'Dégrouper', titre: 'Les sous-boîtes deviennent indépendantes ; cette boîte reste', onClick: () => onDegrouper(boite) },
+  ].filter(Boolean);
   const itemsActions = [
     itemImage,
     { cle: 'fleche', icone: <Icon name="arrowR" size={15} />, titre: 'Ajouter une flèche : clique ensuite l’endroit, le surlignage, la forme ou la boîte visés', onClick: () => onDemanderAncrage(boite.id, { ajout: true }) },
@@ -1531,7 +1559,7 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
       ...itemsActions,
       { cle: '…', plus: [fmt.police, fmt.souligne, fmt.barre, fmt.fond, fmt.puces, fmt.numeros, itemBordure, { cle: '|' },
         { cle: 'reduire', icone: icL('reduire'), libelle: 'Réduire en pastille', titre: 'Réduire en pastille : un clic sur la pastille rouvre la boîte, un glisser la déplace', onClick: () => onModifier(boite, { reduite: true }, 'Réduction de la boîte') },
-        itemVerrou] },
+        itemVerrou, ...itemsGroupe] },
       itemSupprimer,
     ];
   const enGeste = !!apercu;
@@ -1607,7 +1635,7 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
       <MiniBarre ancre={ancreBarre} pageWidth={pageWidth} pageHeight={pageHeight} items={itemsBoite} classe={enAncrage ? 'vise' : ''} />
     )}
     <div ref={boiteRef} data-boite={boite.id} data-objet={boite.id}
-      className={'note-box sel-objet' + (ajustee ? ' ajustee' : '') + (mot ? ' mot' : boite.compacte ? ' compacte' : '') + (carte ? ' carte' : '') + (!texteLibre && boite.fond ? ' fond-' + boite.fond : '') + (texteLibre ? ' texte-libre' : '') + (active ? ' active' : '') + (selectionne || active ? ' selectionnee' : '') + (enGeste ? ' en-geste' : '') + (enAncrage ? ' en-ancrage' : '') + (texteLibre && !extraitBrut ? ' vide' : '') + (boite.postit ? ' postit' : '') + (grille ? ' boite-tableau' : '') + (verrou ? ' verrouillee' : '')} style={style}
+      className={'note-box sel-objet' + (ajustee ? ' ajustee' : '') + (mot ? ' mot' : boite.compacte ? ' compacte' : '') + (carte ? ' carte' : '') + (!texteLibre && boite.fond ? ' fond-' + boite.fond : '') + (texteLibre ? ' texte-libre' : '') + (active ? ' active' : '') + (selectionne || active ? ' selectionnee' : '') + (enGeste ? ' en-geste' : '') + (enAncrage ? ' en-ancrage' : '') + (texteLibre && !extraitBrut ? ' vide' : '') + (boite.postit ? ' postit' : '') + (grille ? ' boite-tableau' : '') + (verrou ? ' verrouillee' : '') + (boite.groupe ? ' groupe' : '') + (enGroupement ? ' en-groupement' : '')} style={style}
       onPointerDown={appui} onDoubleClick={(e) => { if (!active) { e.stopPropagation(); activer(e); } }}>
       {/* (21/10) plus de poignée de déplacement : le bandeau des boîtes d'avant reste un simple bandeau (même rendu),
           il ne porte plus que l'état (épinglée) et le badge « IA / orig. » */}
