@@ -141,7 +141,7 @@ export function SelecteurCouleurs({ couleur, onCouleur, onApercu = null, titre =
    ouvre, dans un petit panneau flottant, LE MÊME sélecteur. Pour les barres où la place
    manque (barre d'une boîte, d'une forme, mise en forme du texte). `onMouseDown` empêché :
    la sélection de texte de l'éditeur reste. */
-export function BoutonCouleur({ couleur, onCouleur, onApercu = null, titre = 'Couleur', icone = null, aucune = false }) {
+export function BoutonCouleur({ couleur, onCouleur, onApercu = null, titre = 'Couleur', icone = null, aucune = false, familles = null }) {
   const [pop, setPop] = useState(null);
   const btnRef = useRef(null);
   const fermeA = useRef(0);
@@ -160,7 +160,7 @@ export function BoutonCouleur({ couleur, onCouleur, onApercu = null, titre = 'Co
         <span className={'sc-bouton-pastille' + (!couleur || couleur === AUCUNE ? ' aucune' : '')} style={{ background: couleur && couleur !== AUCUNE ? couleurHex(couleur, '#888888') : 'transparent' }} />
       </button>
       {pop && createPortal(
-        <PanneauCouleurs x={pop.x} y={pop.y} ancreHaut={pop.haut} couleur={couleur} titre={titre} aucune={aucune}
+        <PanneauCouleurs x={pop.x} y={pop.y} ancreHaut={pop.haut} couleur={couleur} titre={titre} aucune={aucune} familles={familles}
           onApercu={onApercu} onFermer={fermer} onValider={(c) => { onCouleur(c); fermer(); }} />,
         document.body,
       )}
@@ -192,7 +192,7 @@ export function couleurSousPoint(x, y, ignorer = null) {
   }
   return null;
 }
-export function PanneauCouleurs({ x, y, ancreHaut = null, couleur, onValider, onApercu = null, onFermer, aucune = false, titre = 'Couleur' }) {
+export function PanneauCouleurs({ x, y, ancreHaut = null, couleur, onValider, onApercu = null, onFermer, aucune = false, titre = 'Couleur', familles = null }) {
   const [perso, ajouter] = useCouleursPerso();
   const recentes = perso.slice(0, NB_RECENTES_PANNEAU);
   const [roue, setRoue] = useState(null); // { x, y, haut } : « Autres couleurs » ouvert
@@ -309,6 +309,21 @@ export function PanneauCouleurs({ x, y, ancreHaut = null, couleur, onValider, on
             </div>
           ))}
         </div>
+        {/* (10/12) FAMILLES DES BOÎTES (lib/palette.js#FAMILLES_BOITES) : 9 familles × 3 tons, fond clair opaque + bord +
+            texte foncé + flèche assortis — seulement pour le fond d'une boîte */}
+        {familles && (<>
+          <div className="scw-titre">Familles (fond opaque assorti)</div>
+          <div className="scw-grille scw-familles" role="group" aria-label="Familles de couleurs des boîtes">
+            {[0, 1, 2].map((l) => (
+              <div key={l} className="scw-ligne">
+                {familles.slice(l * 9, l * 9 + 9).map((f) => (
+                  <button key={f.valeur} type="button" className="scw-cellule scw-famille" style={{ '--c': f.fond, '--b': f.bord }} title={f.label} aria-label={f.label} data-valeur={f.valeur}
+                    onPointerEnter={() => apercu(f.bord)} onFocus={() => apercu(f.bord)} onClick={(e) => { e.stopPropagation(); valider(f.valeur); }} />
+                ))}
+              </div>
+            ))}
+          </div>
+        </>)}
         <div className="scw-titre">Couleurs récentes</div>
         <div className="scw-ligne scw-recentes" role="group" aria-label="Couleurs récentes">
           {recentes.length ? recentes.map((h, c) => cellule(h, h, `Récente ${h}`, { zone: 'recentes', l: 0, c }, ' ronde'))

@@ -122,7 +122,7 @@ function ContenuBarre({ items }) {
     if (it.cle === '|') return <span key={'s' + i} className="mb-sep" aria-hidden="true" />;
     if (it.plus) return <BoutonPlus key={it.cle} items={it.plus} titre={it.titre} icone={it.icone || null} option={it.icone ? it.cle : 'plus'} actif={!!it.actif} />;
     if (it.element) return <span key={it.cle} className="mb-el" data-mb={it.cle}>{it.element}</span>;
-    if (it.couleur !== undefined) return <span key={it.cle} className="mb-el" data-mb={it.cle}><BoutonCouleur couleur={it.couleur} titre={it.titre} icone={it.icone || null} aucune={!!it.aucune} onApercu={it.onApercu || null} onCouleur={it.onCouleur} /></span>;
+    if (it.couleur !== undefined) return <span key={it.cle} className="mb-el" data-mb={it.cle}><BoutonCouleur couleur={it.couleur} titre={it.titre} icone={it.icone || null} aucune={!!it.aucune} familles={it.familles || null} onApercu={it.onApercu || null} onCouleur={it.onCouleur} /></span>;
     if (it.libelle && !it.icone) return <button key={it.cle} type="button" className="nb-act vise" title={it.titre} {...arret(it.onClick)}>{it.libelle}</button>;
     if (it.texte) return <button key={it.cle} type="button" data-option={it.cle} className="nb-act avec-texte" title={it.titre} {...arret(it.onClick)}>{it.icone}{it.texte}</button>;
     const supprimer = it.cle === 'supprimer';
@@ -165,7 +165,7 @@ function BoutonPlus({ items, titre = 'Plus d’options', icone = null, option = 
           {items.filter(Boolean).map((it, i) => {
             if (it.cle === '|') return <span key={'s' + i} className="mb-plus-sep" aria-hidden="true" />;
             if (it.element) return <div key={it.cle} className="mb-plus-ligne avec-el" data-option={it.cle}><span className="mb-plus-lib">{it.titre}</span><span className="mb-plus-el">{it.element}</span></div>;
-            if (it.couleur !== undefined) return <div key={it.cle} className="mb-plus-ligne avec-el" data-option={it.cle}><span className="mb-plus-lib">{it.titre}</span><BoutonCouleur couleur={it.couleur} titre={it.titre} icone={it.icone || null} aucune={!!it.aucune} onApercu={it.onApercu || null} onCouleur={it.onCouleur} /></div>;
+            if (it.couleur !== undefined) return <div key={it.cle} className="mb-plus-ligne avec-el" data-option={it.cle}><span className="mb-plus-lib">{it.titre}</span><BoutonCouleur couleur={it.couleur} titre={it.titre} icone={it.icone || null} aucune={!!it.aucune} familles={it.familles || null} onApercu={it.onApercu || null} onCouleur={it.onCouleur} /></div>;
             return (
               <button key={it.cle} type="button" role="menuitem" data-option={it.cle} disabled={!!it.desactive} aria-pressed={it.actif === undefined ? undefined : !!it.actif}
                 className={'mb-plus-ligne' + (it.actif ? ' actif' : '') + (it.cle === 'supprimer' ? ' danger' : '')} title={it.titre}

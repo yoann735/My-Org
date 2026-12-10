@@ -31,7 +31,27 @@ export const RAPPORT_ETIQUETTE = 0.8;
 export const FOND_CONTOUR = 0.06;
 export const EP_CONTOUR = 2;
 /** champs de rendu d'une boîte recopiés tels quels par l'export (`rendu`) pour un aller-retour exact */
-const CHAMPS_RENDU_BOITE = ['gabarit', 'largeurFixe', 'compacte', 'fond', 'taille1000', 'tailleTexte', 'bord1000', 'pad1000', 'align', 'postit', 'verrouille', 'reduite', 'couleurTexte', 'gras', 'italique', 'grille', 'image'];
+const CHAMPS_RENDU_BOITE = ['gabarit', 'largeurFixe', 'compacte', 'fond', 'taille1000', 'tailleTexte', 'bord1000', 'pad1000', 'align', 'postit', 'verrouille', 'reduite', 'couleurTexte', 'gras', 'italique', 'grille', 'image',
+  'fondHex', 'bordHex', 'sansCesure', 'entete', 'largeurEntete'];
+/** (10/12 soir) en-tête d'un groupe : où s'écrit son texte, que ses sous-boîtes ne recouvrent jamais */
+export const ENTETES = ['haut', 'gauche', 'droite'];
+export const LARGEUR_ENTETE = 0.3;
+/** écart entre la zone de texte d'un groupe et ses sous-boîtes, et marge intérieure du groupe (fractions de page) */
+export const ECART_GROUPE = 0.008;
+const HEX = /^#[0-9a-f]{6}$/i;
+const hexOk = (c) => typeof c === 'string' && HEX.test(c);
+/** mélange d'un hex avec le blanc (`part` de blanc) — fond clair OPAQUE d'une couleur */
+export function eclaircir(hex, part = 0.86) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * part));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+/** TYPOGRAPHIE (10/12 soir) : les espaces insécables (U+00A0) et traits d'union insécables (U+2011) du fichier sont
+    gardés tels quels ; une espace ORDINAIRE collée à l'intérieur d'un guillemet français devient insécable, pour
+    qu'un « ou un » ne reste jamais seul en bout de ligne ; un trait d'union entre deux lettres devient insécable. */
+export const typo = (s) => String(s).replace(/« /g, '«\u00a0').replace(/ »/g, '\u00a0»')
+  // un trait d'union ENTRE DEUX LETTRES (« ilio-psoas ») devient insécable : le mot n'est jamais coupé en fin de ligne
+  .replace(/(\p{L})-(?=\p{L})/gu, '$1\u2011');
 /** champs de style d'une flèche recopiés tels quels (`style`) */
 const CHAMPS_STYLE_FLECHE = ['type', 'pointes', 'trait', 'epaisseur', 'couleur', 'ep1000', 'geo'];
 /** champs de rendu d'un trait (`rendu`) */
@@ -236,7 +256,7 @@ function paragraphesDe(runs, marquesCommunes = []) {
     const morceaux = r.t.replace(/\r\n?/g, '\n').split('\n');
     morceaux.forEach((txt, i) => {
       if (i > 0) paras.push([]);
-      if (txt) paras[paras.length - 1].push({ type: 'text', text: txt, ...(() => { const m = [...marquesCommunes, ...marquesDe(r)]; return m.length ? { marks: m } : {}; })() });
+      if (txt) paras[paras.length - 1].push({ type: 'text', text: typo(txt), ...(() => { const m = [...marquesCommunes, ...marquesDe(r)]; return m.length ? { marks: m } : {}; })() });
     });
   }
   return paras.map((c) => (c.length ? { type: 'paragraph', content: c } : { type: 'paragraph' }));
@@ -246,10 +266,11 @@ function paragraphesDe(runs, marquesCommunes = []) {
  * Contenu TipTap d'une boîte importée : étiquette (petit, italique, gris), titre (gras), puis le texte.
  * `taille` : px d'une page de 1000 px du texte de la boîte (l'étiquette en fait 80 %).
  */
-export function contenuBoite({ etiquette = null, titre = null, texte = [], taille = TAILLE_DEFAUT } = {}) {
+export function contenuBoite({ etiquette = null, titre = null, texte = [], taille = TAILLE_DEFAUT, etiquetteHex = null, titreHex = null } = {}) {
   const content = [];
-  if (etiquette) content.push(...paragraphesDe([{ t: String(etiquette) }], [{ type: 'italic' }, { type: 'textStyle', attrs: { color: COULEUR_ETIQUETTE, fontSize: tailleCalc(taille * RAPPORT_ETIQUETTE) } }]));
-  if (titre) content.push(...paragraphesDe([{ t: String(titre), gras: true }]));
+  if (etiquette) content.push(...paragraphesDe([{ t: String(etiquette) }], [{ type: 'italic' }, { type: 'textStyle', attrs: { color: hexOk(etiquetteHex) ? etiquetteHex : COULEUR_ETIQUETTE, fontSize: tailleCalc(taille * RAPPORT_ETIQUETTE) } }]));
+  // le titre : en gras, dans sa couleur (`titre_hex`) quand le fichier en donne une
+  if (titre) content.push(...paragraphesDe([{ t: String(titre), gras: true, ...(hexOk(titreHex) ? { couleur: titreHex } : {}) }]));
   const runs = Array.isArray(texte) ? texte : typeof texte === 'string' ? [{ t: texte }] : [];
   if (runs.length) content.push(...paragraphesDe(runs));
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
@@ -314,15 +335,20 @@ export function decrireContenu(content, taille = TAILLE_DEFAUT) {
   const lus = paras.map((p) => {
     // paragraphe d'étiquette : tout en italique gris, à la taille d'étiquette
     if (p && p.type === 'paragraph' && (p.content || []).length && p.content.every((n) => n.type === 'text' && (n.marks || []).length === 2
-      && n.marks.some((m) => m.type === 'italic') && n.marks.some((m) => m.type === 'textStyle' && m.attrs && m.attrs.color === COULEUR_ETIQUETTE && m.attrs.fontSize === tailleCalc(taille * RAPPORT_ETIQUETTE)))) {
-      return { etiquette: p.content.map((n) => n.text).join('') };
+      && n.marks.some((m) => m.type === 'italic') && n.marks.some((m) => m.type === 'textStyle' && m.attrs && hexOk(m.attrs.color) && m.attrs.fontSize === tailleCalc(taille * RAPPORT_ETIQUETTE)))) {
+      const c = p.content[0].marks.find((m) => m.type === 'textStyle').attrs.color;
+      return { etiquette: p.content.map((n) => n.text).join(''), etiquetteHex: c.toLowerCase() === COULEUR_ETIQUETTE ? null : c };
     }
     return { runs: morceauxDuParagraphe(p) };
   });
   let i = 0;
   const r = {};
-  if (lus[i] && lus[i].etiquette != null) { r.etiquette = lus[i].etiquette; i++; }
-  if (lus[i] && lus[i].runs && lus[i].runs.length && lus[i].runs.every((x) => Object.keys(x).length === 2 && x.gras)) { r.titre = lus[i].runs.map((x) => x.t).join(''); i++; }
+  if (lus[i] && lus[i].etiquette != null) { r.etiquette = lus[i].etiquette; if (lus[i].etiquetteHex) r.etiquetteHex = lus[i].etiquetteHex; i++; }
+  const titreLu = lus[i] && lus[i].runs && lus[i].runs.length ? lus[i].runs : null;
+  const coulTitre = titreLu && titreLu[0].couleur;
+  if (titreLu && titreLu.every((x) => x.gras && Object.keys(x).length === (coulTitre ? 3 : 2) && (x.couleur || null) === (coulTitre || null))) {
+    r.titre = titreLu.map((x) => x.t).join(''); if (coulTitre) r.titreHex = coulTitre; i++;
+  }
   const reste = lus.slice(i);
   const runs = [];
   let lisible = true;
@@ -372,13 +398,89 @@ export function pointVersContour(points, boite, ferme = true) {
 
 /* ---------------------------------------------------------------- construction (import) */
 
+/* ---------------------------------------------------------------- en-tête des groupes */
+
+/** texte brut d'un paragraphe TipTap, et sa taille (px1000) / graisse dominantes */
+function lignesTexte(content, taille) {
+  return ((content && content.content) || []).map((p) => {
+    const ns = (p.content || []).filter((n) => n.type === 'text');
+    const t = ns.map((n) => n.text).join('');
+    const fs = ns.map((n) => (n.marks || []).find((m) => m.type === 'textStyle' && m.attrs && m.attrs.fontSize)).find(Boolean);
+    const k = fs ? (parseFloat(String(fs.attrs.fontSize).split('*')[1]) * 10) || taille : taille;
+    const gras = ns.length && ns.every((n) => (n.marks || []).some((m) => m.type === 'bold'));
+    return { t, taille: k, gras };
+  });
+}
+/**
+ * Hauteur ESTIMÉE (fraction de la hauteur de page) du texte d'une boîte de largeur `largeur` (fraction de la largeur),
+ * marges comprises — sans navigateur (tests, repli). Le lecteur mesure, lui, le vrai rendu (`mesurer`).
+ * `ratio` : hauteur ÷ largeur de la page. Mots jamais coupés (comme à l'écran : pas de césure).
+ */
+export function estimerHauteurTexte(content, largeur, { taille = TAILLE_DEFAUT, ratio = 0.707, pad = [10, 8] } = {}) {
+  const dispo = Math.max(10, largeur * 1000 - 2 * pad[0] - 3);
+  let h = 2 * pad[1] + 3;
+  for (const l of lignesTexte(content, taille)) {
+    const cw = l.taille * (l.gras ? 0.58 : 0.54);
+    let n = 1, x = 0;
+    for (const mot of l.t.split(/[ \t]+/).filter(Boolean)) {
+      const w = mot.length * cw;
+      if (x && x + cw + w > dispo) { n++; x = w; } else x += (x ? cw : 0) + w;
+    }
+    h += n * l.taille * 1.45;
+  }
+  return (h * 1.08) / (1000 * ratio);
+}
+
+/** zone de texte d'un groupe (fractions de page) ; `hTexte` : hauteur de son texte (à la largeur de la zone) */
+export function zoneEntete(g, hTexte) {
+  const mode = ENTETES.includes(g.entete) ? g.entete : 'haut';
+  const le = num(g.largeurEntete) && g.largeurEntete > 0 && g.largeurEntete < 1 ? g.largeurEntete : LARGEUR_ENTETE;
+  if (mode === 'haut') return { mode, x: g.x, y: g.y, w: g.width, h: hTexte };
+  const w = g.width * le;
+  return { mode, x: mode === 'gauche' ? g.x : g.x + g.width - w, y: g.y, w, h: Math.max(g.height, hTexte) };
+}
+const chevauche = (a, z) => a.x < z.x + z.w && a.x + a.width > z.x && a.y < z.y + z.h && a.y + a.height > z.y;
+
+/**
+ * Place les sous-boîtes HORS de la zone de texte du groupe (dessous pour « haut », à côté pour « gauche » / « droite »)
+ * et agrandit le groupe pour les contenir. `hTexte(g)` : hauteur du texte du groupe pour sa zone (fraction de page).
+ * @returns { groupe: { x, y, width, height }, enfants: Map(id → { x, y }), decales: [id] } — rien n'est écrit
+ */
+export function agencerGroupe(groupe, enfants, hTexte) {
+  let g = { ...groupe };
+  const pos = new Map((enfants || []).map((e) => [e.id, { x: e.x, y: e.y }]));
+  const decales = new Set();
+  for (let tour = 0; tour < 3; tour++) {
+    const z = zoneEntete(g, hTexte(g));
+    for (const e of enfants || []) {
+      const p = pos.get(e.id);
+      const r = { ...e, ...p };
+      if (!chevauche(r, z)) continue;
+      decales.add(e.id);
+      if (z.mode === 'haut') p.y = r5(z.y + z.h + ECART_GROUPE);
+      else if (z.mode === 'gauche') p.x = r5(z.x + z.w + ECART_GROUPE);
+      else p.x = r5(z.x - ECART_GROUPE - e.width);
+    }
+    // le groupe contient ses sous-boîtes et son texte
+    const rs = (enfants || []).map((e) => ({ ...e, ...pos.get(e.id) }));
+    const x0 = Math.min(g.x, ...rs.map((r) => r.x - ECART_GROUPE));
+    const x1 = Math.max(g.x + g.width, ...rs.map((r) => r.x + r.width + ECART_GROUPE));
+    const y1 = Math.max(g.y + g.height, z.y + z.h, ...rs.map((r) => r.y + r.height + ECART_GROUPE));
+    const n = { ...g, x: r5(Math.max(0, x0)), width: r5(Math.min(1, x1) - Math.max(0, x0)), height: r5(Math.min(1, y1) - g.y) };
+    if (n.x === g.x && n.width === g.width && n.height === g.height && tour > 0) break;
+    g = n;
+  }
+  return { groupe: { x: g.x, y: g.y, width: g.width, height: g.height }, enfants: pos, decales: [...decales] };
+}
+
 /**
  * Les enregistrements à créer, sans rien écrire.
  * @param fab { newNoteBox, newHighlight, newTrait } (lib/storage.js)
  * @param opts { ficheId, decalage, importId, nbPages, couleurValide, epFleche (px1000), genId, tailleDefaut }
  * @returns { highlights: [rec], annotations: [rec] } — annotations : contours et traits, puis groupes, puis boîtes
  */
-export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nbPages = Infinity, couleurValide = () => true, epFleche = 2.5, genId = null, tailleDefaut = TAILLE_DEFAUT } = {}) {
+export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nbPages = Infinity, couleurValide = () => true, epFleche = 2.5, genId = null, tailleDefaut = TAILLE_DEFAUT,
+  hexDe = (c) => (hexOk(c) ? c : null), ratioPage = () => 0.707, mesurer = null } = {}) {
   const page = (o) => (Number.isInteger(o.page) && o.page + decalage >= 1 && o.page + decalage <= nbPages ? o.page + decalage : null);
   const coul = (c, defaut) => (c != null && c !== '' && couleurValide(c) ? c : defaut);
   const marque = { importId, source: 'claude' };
@@ -420,16 +522,28 @@ export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nb
   for (const b of ordre) {
     const p = page(b);
     const taille = num(b.taille) ? b.taille : tailleDefaut;
-    const content = estObjet(b.contenu) && b.contenu.type === 'doc' ? b.contenu : contenuBoite({ etiquette: b.etiquette, titre: b.titre, texte: b.texte, taille });
+    const content = estObjet(b.contenu) && b.contenu.type === 'doc' ? b.contenu
+      : contenuBoite({ etiquette: b.etiquette, titre: b.titre, texte: b.texte, taille, etiquetteHex: b.etiquette_hex, titreHex: b.titre_hex });
     const geo = { x: borne01(b.x), y: borne01(b.y), width: r5(Math.max(0.005, b.largeur)), height: r5(Math.max(0.005, b.hauteur)) };
+    const couleur = coul(b.couleur, 'jaune-franc');
+    const fond = ['transparent', 'teinte', 'plein'].includes(b.fond) ? b.fond : 'teinte';
+    const enfant = b.type !== 'groupe' && b.parent && boites.has(b.parent) && boites.get(b.parent).groupe;
+    /* (10/12 soir) COULEURS DU FICHIER : `fond_hex` = fond OPAQUE (passe avant `couleur` / `fond`), `bord_hex`, `texte_hex` ;
+       sans `fond_hex`, une boîte teintée (et toute sous-boîte) prend un fond clair OPAQUE de sa couleur — plus jamais de
+       fonds transparents superposés */
+    const base = hexDe(couleur);
+    const fondHex = hexOk(b.fond_hex) ? b.fond_hex : base && (fond === 'teinte' || enfant) ? eclaircir(base) : null;
     const rec = appliquer({
-      ...fab.newNoteBox({ ficheId, page: p, ...geo, couleur: coul(b.couleur, 'jaune-franc'), content, fond: ['transparent', 'teinte', 'plein'].includes(b.fond) ? b.fond : 'teinte' }),
+      ...fab.newNoteBox({ ficheId, page: p, ...geo, couleur, content, fond }),
       // gabarit « carte » (celui des boîtes créées à la main), largeur exacte du fichier
       gabarit: 'carte', largeurFixe: true, taille1000: taille, tailleTexte: +(taille / 10).toFixed(4), bord1000: 1.5, pad1000: [10, 8],
-      ...(b.type === 'groupe' ? { groupe: true } : {}),
+      sansCesure: true,
+      ...(fondHex ? { fondHex } : {}), ...(hexOk(b.bord_hex) ? { bordHex: b.bord_hex } : {}), ...(hexOk(b.texte_hex) ? { couleurTexte: b.texte_hex } : {}),
+      ...(b.type === 'groupe' ? { groupe: true, entete: ENTETES.includes(b.entete) ? b.entete : 'haut',
+        largeurEntete: num(b.largeur_entete) && b.largeur_entete > 0.05 && b.largeur_entete < 0.95 ? b.largeur_entete : LARGEUR_ENTETE } : {}),
       ...marque,
     }, b.rendu, CHAMPS_RENDU_BOITE);
-    if (b.type !== 'groupe' && b.parent && boites.has(b.parent) && boites.get(b.parent).groupe) rec.parentId = boites.get(b.parent).id;
+    if (enfant) rec.parentId = boites.get(b.parent).id;
     if (b.cle) boites.set(b.cle, rec);
     recDe.set(b, rec);
     annotations.push(rec);
@@ -456,12 +570,44 @@ export function construireImport(doc, fab, { ficheId, decalage = 0, importId, nb
       }
       if (!pt) continue;
       const points = (f.points || []).filter(pointOk).map(([x, y]) => ({ x: borne01(x), y: borne01(y) }));
-      fleches.push(appliquer({ id: idFleche(), geo: 3, ep1000: epFleche, ...(f.courbe ? { type: 'souple' } : {}), ...pt, texte: typeof f.texte === 'string' ? f.texte : null, ...(points.length ? { points } : {}), ...cible },
+      fleches.push(appliquer({ id: idFleche(), geo: 3, ep1000: epFleche, ...(f.courbe ? { type: 'souple' } : {}), ...(hexOk(f.couleur_hex) ? { couleur: f.couleur_hex } : {}), ...pt, texte: typeof f.texte === 'string' ? f.texte : null, ...(points.length ? { points } : {}), ...cible },
         f.style, CHAMPS_STYLE_FLECHE));
     }
     if (fleches.length) rec.fleches = fleches;
   }
-  return { highlights, annotations };
+  /* (10/12 soir) GROUPES : leurs sous-boîtes sortent de la zone de texte du groupe, qui s'agrandit pour les contenir.
+     `mesurer(boite, largeur)` (lecteur) : la hauteur RÉELLE du texte à cette largeur ; sinon une estimation. */
+  const notes = [];
+  // une boîte plus haute que prévu par le fichier (texte plus long) : sa hauteur réelle, mesurée par le lecteur
+  if (mesurer) {
+    for (const r of annotations) {
+      if (r.kind !== 'libre' || r.groupe || estObjet((ordre.find((b) => recDe.get(b) === r) || {}).rendu)) continue;
+      const m = mesurer(r, r.width);
+      if (num(m) && m > r.height) r.height = r5(m);
+    }
+  }
+  const hauteur = (g) => (largeur) => { const m = mesurer ? mesurer(g, largeur) : null; return num(m) && m > 0 ? m : estimerHauteurTexte(g.content, largeur, { taille: g.taille1000 || tailleDefaut, ratio: ratioPage(g.page) }); };
+  for (const b of ordre) {
+    const g = recDe.get(b);
+    // un fichier exporté par MedRevise (bloc `rendu`) a déjà ses positions définitives : réimporté tel quel
+    if (!g || !g.groupe || estObjet(b.rendu)) continue;
+    const enfants = annotations.filter((a) => a.parentId === g.id);
+    const h = hauteur(g);
+    const r = agencerGroupe(g, enfants, (gg) => h(zoneEntete(gg, 0).mode === 'haut' ? gg.width : gg.width * (gg.largeurEntete || LARGEUR_ENTETE)));
+    const avant = { x: g.x, y: g.y, width: g.width, height: g.height };
+    Object.assign(g, r.groupe);
+    for (const e of enfants) Object.assign(e, r.enfants.get(e.id));
+    // une boîte voisine (hors du groupe) que le groupe AGRANDI recouvrirait descend juste sous lui
+    for (const v of annotations) {
+      if (v.kind !== 'libre' || v.page !== g.page || v.id === g.id || v.parentId === g.id || !chevauche(v, { x: g.x, y: g.y, w: g.width, h: g.height }) || chevauche(v, { x: avant.x, y: avant.y, w: avant.width, h: avant.height })) continue;
+      const dy = r5(g.y + g.height + ECART_GROUPE - v.y);
+      v.y = r5(v.y + dy);
+      for (const e of annotations) if (e.parentId === v.id) e.y = r5(e.y + dy); // un groupe voisin descend avec ses sous-boîtes
+      notes.push(`Boîte ${[...boites].find(([, x]) => x === v)?.[0] || ''} descendue sous le groupe ${b.cle || ''} agrandi.`);
+    }
+    if (r.decales.length) notes.push(`Groupe ${b.cle || ''} : ${r.decales.length} sous-boîte${r.decales.length > 1 ? 's' : ''} décalée${r.decales.length > 1 ? 's' : ''} hors du texte du groupe${g.entete === 'haut' ? ' (dessous)' : ' (à côté)'}.`);
+  }
+  return { highlights, annotations, notes };
 }
 
 /* ---------------------------------------------------------------- export */
@@ -519,6 +665,7 @@ export function construireExport({ document = '', pages = [], textes = new Map()
       if (c.boiteCible && cleDe.has(c.boiteCible)) o.vers_boite = cleDe.get(c.boiteCible);
       if (c.texte) o.texte = c.texte;
       // tous les champs de style, `null` pour un absent : une flèche d'avant (sans `geo`, sans `ep1000`) se réimporte telle quelle
+      if (hexOk(c.couleur)) o.couleur_hex = c.couleur;
       o.style = tousChamps(c, CHAMPS_STYLE_FLECHE);
       return o;
     });
@@ -527,6 +674,9 @@ export function construireExport({ document = '', pages = [], textes = new Map()
       cle: b.id, type: b.groupe ? 'groupe' : 'boite', ...(parent ? { parent } : {}), page: b.page,
       x: pt5(b.x), y: pt5(b.y), largeur: pt5(b.width), hauteur: pt5(b.height),
       couleur: b.couleur, fond: b.fond || 'plein', taille,
+      ...(b.fondHex ? { fond_hex: b.fondHex } : {}), ...(b.bordHex ? { bord_hex: b.bordHex } : {}), ...(b.couleurTexte ? { texte_hex: b.couleurTexte } : {}),
+      ...(txt.titreHex ? { titre_hex: txt.titreHex } : {}), ...(txt.etiquetteHex ? { etiquette_hex: txt.etiquetteHex } : {}),
+      ...(b.groupe ? { entete: b.entete || 'haut', largeur_entete: num(b.largeurEntete) ? b.largeurEntete : LARGEUR_ENTETE } : {}),
       ...(txt.etiquette != null ? { etiquette: txt.etiquette } : {}), ...(txt.titre != null ? { titre: txt.titre } : {}),
       texte: txt.texte, ...(txt.contenu ? { contenu: txt.contenu } : {}),
       ...(fl.length === 1 ? { fleche: fl[0] } : fl.length > 1 ? { fleches: fl } : {}),

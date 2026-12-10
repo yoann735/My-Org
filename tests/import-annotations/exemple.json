@@ -4,50 +4,144 @@
   "document": "5.1 Ostéo_Arthro Colonne_vf",
   "repere": "fractions de page [0,1], origine en haut à gauche",
   "pages": [
-    { "page": 2, "empreinte": "Colonne vertébrale cervicale atlas axis" },
-    { "page": 3, "empreinte": "Région inguinale compartiment neuro-musculaire" }
+    {
+      "page": 2,
+      "empreinte": "Colonne vertébrale cervicale atlas axis"
+    },
+    {
+      "page": 3,
+      "empreinte": "Région inguinale compartiment neuro-musculaire"
+    }
   ],
   "surlignages": [
-    { "cle": "s1", "page": 3, "rects": [[0.42, 0.31, 0.18, 0.025]], "couleur": "jaune-franc", "texte": "nerf fémoral" },
-    { "cle": "s2", "page": 2, "rects": [[0.10, 0.20, 0.30, 0.03], [0.10, 0.235, 0.22, 0.03]], "couleur": "#7ec8ff" }
+    {
+      "cle": "s1",
+      "page": 3,
+      "rects": [[0.42, 0.31, 0.18, 0.025]],
+      "couleur": "jaune-franc",
+      "texte": "nerf fémoral"
+    },
+    {
+      "cle": "s2",
+      "page": 2,
+      "rects": [[0.1, 0.2, 0.3, 0.03], [0.1, 0.235, 0.22, 0.03]],
+      "couleur": "#7ec8ff"
+    }
   ],
   "contours": [
-    { "cle": "c1", "page": 3, "points": [[0.40, 0.45], [0.62, 0.44], [0.66, 0.60], [0.44, 0.64]], "couleur": "#0e7c86", "pointille": true }
+    {
+      "cle": "c1",
+      "page": 3,
+      "points": [[0.4, 0.45], [0.62, 0.44], [0.66, 0.6], [0.44, 0.64]],
+      "couleur": "#0e7c86",
+      "pointille": true,
+      "fond": 0.08
+    }
   ],
   "boites": [
     {
-      "cle": "g1", "type": "groupe", "page": 3,
-      "x": 0.70, "y": 0.08, "largeur": 0.27, "hauteur": 0.42,
-      "couleur": "#0e7c86", "fond": "teinte",
+      "cle": "g1",
+      "type": "groupe",
+      "page": 3,
+      "x": 0.55,
+      "y": 0.08,
+      "largeur": 0.42,
+      "hauteur": 0.42,
+      "entete": "gauche",
+      "largeur_entete": 0.35,
+      "couleur": "#0e7c86",
+      "fond": "teinte",
+      "fond_hex": "#e6f2f3",
+      "bord_hex": "#0e7c86",
+      "titre_hex": "#0b5560",
+      "etiquette_hex": "#5f7f83",
+      "etiquette": "Ajout · ce qu'a dit la prof",
       "titre": "Compartiment neuro-musculaire",
-      "texte": [ { "t": "En dehors (zone pointillée)." } ],
-      "fleche": { "x": 0.66, "y": 0.52, "points": [[0.68, 0.48]], "vers_contour": "c1" }
+      "texte": [
+        { "t": "En dehors (zone pointillée)." }
+      ],
+      "fleche": {
+        "x": 0.66,
+        "y": 0.52,
+        "points": [[0.68, 0.48]],
+        "vers_contour": "c1"
+      }
     },
     {
-      "cle": "b1", "type": "boite", "parent": "g1", "page": 3,
-      "x": 0.715, "y": 0.17, "largeur": 0.24, "hauteur": 0.10,
-      "couleur": "bleu", "fond": "teinte",
+      "cle": "b1",
+      "type": "boite",
+      "page": 3,
+      "x": 0.715,
+      "y": 0.17,
+      "largeur": 0.24,
+      "hauteur": 0.1,
+      "couleur": "bleu",
+      "fond": "teinte",
+      "fond_hex": "#eef4fb",
+      "bord_hex": "#2563eb",
+      "titre_hex": "#1e3a8a",
+      "etiquette_hex": "#64748b",
+      "texte_hex": "#111827",
       "etiquette": "Ajout · ce qu'a dit la prof",
       "titre": "Nerf fémoral",
-      "texte": [ { "t": "Ovale noir", "gras": true }, { "t": ", « N. crural »." } ],
-      "fleche": { "x": 0.60, "y": 0.3225, "points": [[0.66, 0.26], [0.63, 0.30]], "vers_surlignage": "s1" }
+      "texte": [
+        { "t": "Ovale noir", "gras": true },
+        { "t": ", « N. crural »." }
+      ],
+      "fleche": {
+        "x": 0.6,
+        "y": 0.3225,
+        "points": [[0.66, 0.26], [0.63, 0.3]],
+        "vers_surlignage": "s1",
+        "couleur_hex": "#2563eb"
+      },
+      "parent": "g1"
     },
     {
-      "cle": "b2", "type": "boite", "parent": "g1", "page": 3,
-      "x": 0.715, "y": 0.30, "largeur": 0.24, "hauteur": 0.08,
-      "couleur": "rouge", "fond": "transparent",
+      "cle": "b2",
+      "type": "boite",
+      "page": 3,
+      "x": 0.715,
+      "y": 0.3,
+      "largeur": 0.24,
+      "hauteur": 0.08,
+      "couleur": "rouge",
+      "fond": "transparent",
       "titre": "Artère fémorale",
-      "texte": [ { "t": "Latérale à la veine.\nPouls palpable ici." } ],
-      "fleche": { "vers_surlignage": "s1" }
+      "texte": [
+        { "t": "Latérale à la veine.\nPouls palpable ici (ilio‑fémoral)." }
+      ],
+      "fleche": {
+        "vers_surlignage": "s1"
+      },
+      "parent": "g1"
     },
     {
-      "cle": "b3", "type": "boite", "page": 2,
-      "x": 0.55, "y": 0.15, "largeur": 0.3, "hauteur": 0.07,
+      "cle": "b3",
+      "type": "boite",
+      "page": 2,
+      "x": 0.55,
+      "y": 0.15,
+      "largeur": 0.3,
+      "hauteur": 0.07,
       "couleur": "jaune-franc",
-      "texte": [ { "t": "Atlas", "gras": true }, { "t": " : pas de corps vertébral, " }, { "t": "à retenir", "italique": true }, { "t": "." } ],
+      "texte": [
+        { "t": "Atlas", "gras": true },
+        { "t": " : pas de corps vertébral, " },
+        { "t": "à retenir", "italique": true },
+        { "t": "." }
+      ],
       "fleches": [
-        { "vers_surlignage": "s2" },
-        { "x": 0.5, "y": 0.5, "courbe": true, "points": [[0.6, 0.35]] }
+        {
+          "vers_surlignage": "s2",
+          "couleur_hex": "#b45309"
+        },
+        {
+          "x": 0.5,
+          "y": 0.5,
+          "courbe": true,
+          "points": [[0.6, 0.35]]
+        }
       ]
     }
   ]

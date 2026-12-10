@@ -19,6 +19,7 @@
    emoji…) remplacés par un équivalent lisible ou « ? ».
    ============================================================ */
 import { largeurImage } from './imageBoiteModele.js';
+import { agencerGroupe, LARGEUR_ENTETE } from '../lib/annotationsCompletes.js';
 import { PDFDocument, BlendMode, StandardFonts, rgb, degrees, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from 'pdf-lib';
 import { getBlob } from '../lib/storage.js';
 import { cheminForme, typeForme, estFermee, estTrait } from './formes.js';
@@ -83,7 +84,7 @@ export function paragraphesDe(content) {
    échouer tout l'export ; on le remplace un par un (cache par caractère). ---- */
 export const EQUIVALENTS = { '→': '->', '←': '<-', '↔': '<->', '⇒': '=>', '⇔': '<=>', '≥': '>=', '≤': '<=', '≠': '!=', '≈': '~',
   '√': 'racine ', '∞': 'infini', 'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'δ': 'delta', 'Δ': 'Delta', 'μ': 'µ', 'π': 'pi',
-  ' ': ' ', ' ': ' ', '\t': '  ', '✓': 'v', '✔': 'v', '✗': 'x', '−': '-' };
+  ' ': ' ', ' ': ' ', '\t': '  ', '✓': 'v', '✔': 'v', '✗': 'x', '−': '-', '\u2011': '-' }; // (10/12) trait d'union insécable → « - » (les lignes ne se coupent qu'aux espaces : jamais dans le mot)
 export function nettoyeur(font) {
   const cache = new Map();
   return (s) => Array.from(String(s || '')).map((ch) => {
@@ -109,7 +110,7 @@ export function couperLignes(paragraphes, font, taille, largeur) {
     const tete = /^(\s*)([•–]|\d+\.|[a-z]\.)\s/.exec(p) || /^(\s+)/.exec(p);
     const suite = tete ? ' '.repeat(Math.round(font.widthOfTextAtSize(tete[0], taille) / espace)) : '';
     let courante = '';
-    for (const mot of p.split(/(\s+)/)) {
+    for (const mot of p.split(/([^\S\u00a0\u202f\u2007]+)/)) { // (10/12) jamais aux espaces insécables
       const essai = courante + mot;
       if (font.widthOfTextAtSize(essai, taille) <= largeur || !courante.trim()) {
         if (font.widthOfTextAtSize(essai, taille) > largeur && !courante.trim()) {
@@ -329,11 +330,35 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
       return { w: vw, decal: ((w - 2 * pad) - vw) / 2, h: vw * (Number(b.image.ratio) > 0 ? Number(b.image.ratio) : 0.66) * (rg ? rg.h / rg.w : 1), rg, ecart: 0.45 * tb, dessous: b.image.position === 'dessous' };
     })() : null;
     const hImg = img ? img.h + img.ecart : 0;
+    /* (10/12 soir) BOÎTE IMPORTÉE (couleurs hex, sans césure) faite de paragraphes simples : chaque paragraphe garde sa
+       couleur, son gras et sa taille (étiquette, titre) ; un GROUPE à en-tête « gauche » / « droite » écrit dans sa colonne */
+    const paras = (b.content && b.content.content) || [];
+    const riche = (b.fondHex || b.sansCesure) && !tab && !img && paras.length && paras.every((q) => q.type === 'paragraph');
+    const col = b.groupe && (b.entete === 'gauche' || b.entete === 'droite') ? (Number(b.largeurEntete) > 0 ? b.largeurEntete : LARGEUR_ENTETE) : 1;
+    const xT = b.groupe && b.entete === 'droite' ? w * (1 - col) : 0;
+    let lignesR = null;
+    if (riche) {
+      lignesR = [];
+      for (const q of paras) {
+        const ns = (q.content || []).filter((n) => n.type === 'text');
+        const st = (n) => (n.marks || []).find((m) => m.type === 'textStyle' && m.attrs) || null;
+        const gras = ns.length && ns.every((n) => (n.marks || []).some((m) => m.type === 'bold'));
+        const ital = ns.length && ns.every((n) => (n.marks || []).some((m) => m.type === 'italic'));
+        const fsm = ns.map(st).find((m) => m && m.attrs.fontSize);
+        const facteur = fsm ? parseFloat(String(fsm.attrs.fontSize).split('*')[1]) : NaN; // calc(var(--lp) * f) : f × 10 px d'une page de 1000 px
+        const taille = Number.isFinite(facteur) ? ((facteur * 10) / 1000) * W : tb;
+        const cm = ns.map(st).find((m) => m && m.attrs.color);
+        const police = polices[(gras ? 'b' : '') + (ital ? 'i' : '')] || font;
+        const ls = couperLignes([propre(ns.map((n) => n.text).join(''))], police, taille, Math.max(10, w * col - 2 * pad));
+        for (const l of ls) lignesR.push({ l, police, taille, couleur: cm ? cm.attrs.color : null });
+      }
+    }
+    const hContenu = lignesR ? 2 * pad + lignesR.reduce((t, r) => t + r.taille * 1.35, 0) : 2 * pad + Math.max(1, lignes.length) * lh;
     const hTexte = tab ? tab.hauteur : (img && !paragraphesDe(b.content).join('').trim() ? -img.ecart : Math.max(1, lignes.length) * lh);
-    const h = tab || img ? 2 * pad + hTexte + hImg : Math.max(b.height * H, 2 * pad + Math.max(1, lignes.length) * lh);
+    const h = tab || img ? 2 * pad + hTexte + hImg : Math.max(b.height * H, hContenu);
     let top = H - b.y * H;
     if (top - h < 0) top = Math.min(H, h); // une boîte qui déborderait en bas remonte dans la page
-    return { pad, x, w, h, top, lignes, lh, tb, tab, img };
+    return { pad, x, w, h, top, lignes, lh, tb, tab, img, lignesR, xT, hContenu };
   };
   /* (25/10) MISE EN PAGE D'UN TABLEAU (pdf/grille.js) — les règles de l'écran (pdfreader-v2.css, .btab) : colonnes en
      fractions de la largeur intérieure, marges de cellule .3 em × .45 em, interligne 1,35, hauteur de ligne = la plus
@@ -401,6 +426,17 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
     const id = b.image && b.image.blobId;
     if (!id || imagesBoites.has(id)) continue;
     try { const blob = await getBlob(id); if (blob) imagesBoites.set(id, await embarquerImage(outDoc, blob)); } catch (e) { /* image absente : la place reste */ }
+  }
+  /* (10/12 soir) LE TEXTE D'UN GROUPE N'EST JAMAIS RECOUVERT : comme à l'écran, ses sous-boîtes sont posées hors de sa
+     zone de texte (mesurée ici en points) et le groupe agrandi pour les contenir */
+  for (const g of par.boite.filter((x) => x.groupe)) {
+    const page = pageDe(g.page);
+    if (!page) continue;
+    const { W, H } = dims(page);
+    const enfants = par.boite.filter((x) => x.parentId === g.id);
+    if (!enfants.length) continue;
+    const r = agencerGroupe(g, enfants, (gg) => geoBoite({ ...g, ...gg }, W, H).hContenu / H);
+    par.boite = par.boite.map((x) => (x.id === g.id ? { ...x, ...r.groupe } : x.parentId === g.id && r.decales.includes(x.id) ? { ...x, ...r.enfants.get(x.id) } : x));
   }
   const cadresBoites = new Map();
   for (const b of par.boite) {
@@ -491,7 +527,7 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
     const page = pageDe(b.page);
     if (!page) { bilan.ignores += 1; continue; }
     const { W, H } = dims(page);
-    const { pad, x, w, h, top, lignes, lh, tb } = geoBoite(b, W, H);
+    const { pad, x, w, h, top, lignes, lh, tb, lignesR, xT } = geoBoite(b, W, H);
     const fond = hexVersRgb(couleurHex(b.couleur));
     const ancre = b.ancre && Number.isFinite(b.ancre.x) && Number.isFinite(b.ancre.y) ? { x: b.ancre.x * W, y: H - b.ancre.y * H } : null;
     const coulFleche = hexVersRgb(couleurFoncee(b.couleur)); // teinte foncée, même règle qu'à l'écran
@@ -516,7 +552,8 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
     const autres = (b.fleches || []).filter((fl) => fl && Number.isFinite(fl.x) && Number.isFinite(fl.y)).map((fl) => ({ x: fl.x * W, y: H - fl.y * H }));
     // 09/10 : fond choisi par boîte (transparent / teinté / plein) ; sans `fond` : rendu d'avant
     const encreBoite = b.fond === 'plein' && (0.299 * fond.red + 0.587 * fond.green + 0.114 * fond.blue) < 0.5 ? rgb(1, 1, 1) : rgb(0.09, 0.09, 0.16);
-    if (!b.fond) page.drawRectangle({ x, y: top - h, width: w, height: h, color: fond, opacity: opaciteFondBoite(b.couleur), borderColor: rgb(0, 0, 0), borderOpacity: 0.28, borderWidth: 0.8 });
+    if (b.fondHex) page.drawRectangle({ x, y: top - h, width: w, height: h, color: hexVersRgb(b.fondHex), borderColor: hexVersRgb(b.bordHex || couleurHex(b.couleur)), borderWidth: Number.isFinite(b.bord1000) ? (b.bord1000 / 1000) * W : 1 });
+    else if (!b.fond) page.drawRectangle({ x, y: top - h, width: w, height: h, color: fond, opacity: opaciteFondBoite(b.couleur), borderColor: rgb(0, 0, 0), borderOpacity: 0.28, borderWidth: 0.8 });
     else page.drawRectangle({ x, y: top - h, width: w, height: h, ...(b.fond === 'transparent' ? {} : { color: fond, opacity: b.fond === 'teinte' ? 0.15 : 0.92 }), borderColor: fond, borderWidth: Number.isFinite(b.bord1000) && b.fond !== 'plein' ? (b.bord1000 / 1000) * W : 1 });
     const { tab, img } = geoBoite(b, W, H);
     // (25/10) image de la boîte : dessinée à sa place, le texte (ou le tableau) décalé d'autant
@@ -534,7 +571,11 @@ export async function exporterPdfAnnote(octetsPdf, highlights = [], annotations 
       if (!img.dessous) hautTexte = top - pad - img.h - img.ecart;
     }
     if (tab) dessinerGrille(page, b, b.grille, tab, hautTexte, encreBoite); // (25/10) boîte-tableau : le tableau tel qu'à l'écran
-    else lignes.forEach((l, i) => { if (l) page.drawText(l, { x: x + pad, y: hautTexte - tb * 0.95 - i * lh, size: tb, font, color: encreBoite }); });
+    else if (lignesR) { // (10/12 soir) chaque paragraphe dans sa couleur, son gras, sa taille ; texte par défaut : `couleurTexte`
+      const encre = b.couleurTexte ? hexVersRgb(b.couleurTexte) : b.fondHex ? rgb(0.09, 0.09, 0.16) : encreBoite;
+      let yl = hautTexte;
+      for (const r of lignesR) { if (r.l) page.drawText(r.l, { x: x + xT + pad, y: yl - r.taille * 0.95, size: r.taille, font: r.police, color: r.couleur ? hexVersRgb(r.couleur) : encre }); yl -= r.taille * 1.35; }
+    } else lignes.forEach((l, i) => { if (l) page.drawText(l, { x: x + pad, y: hautTexte - tb * 0.95 - i * lh, size: tb, font, color: encreBoite }); });
     if (reperes && reperes.has(b.id)) poserRepere(page, b.id, { x, top, w, h, lignes: lignes.map((l, i) => ({ x: x + pad, top: top - pad - i * lh, w: font.widthOfTextAtSize(l, tb), h: lh, vide: !l.trim() })) });
     if (ancre) page.drawCircle({ x: ancre.x, y: ancre.y, size: 3.5, color: rgb(1, 1, 1), borderColor: coulFleche, borderWidth: 1.8 });
     autres.forEach((a) => page.drawCircle({ x: a.x, y: a.y, size: 3, color: rgb(1, 1, 1), borderColor: coulFleche, borderWidth: 1.5 }));

@@ -79,11 +79,16 @@ describe('import : des annotations ordinaires', () => {
     // gras → marque TipTap ; étiquette en petit italique gris ; titre en gras
     const paras = b1.content.content;
     expect(paras[0].content[0].marks.map((m) => m.type).sort()).toEqual(['italic', 'textStyle']);
-    expect(paras[1].content[0]).toEqual({ type: 'text', text: 'Nerf fémoral', marks: [{ type: 'bold' }] });
+    expect(paras[1].content[0]).toEqual({ type: 'text', text: 'Nerf fémoral', marks: [{ type: 'bold' }, { type: 'textStyle', attrs: { color: '#1e3a8a' } }] });
+    expect(paras[0].content[0].marks).toContainEqual({ type: 'textStyle', attrs: expect.objectContaining({ color: '#64748b' }) });
+    expect(b1).toMatchObject({ fondHex: '#eef4fb', bordHex: '#2563eb', couleurTexte: '#111827' });
+    expect(b1.fleches[0].couleur).toBe('#2563eb');
+    expect(g).toMatchObject({ entete: 'gauche', largeurEntete: 0.35, fondHex: '#e6f2f3' });
+    expect(contour.fond).toBe(0.08);
     expect(paras[2].content[0]).toEqual({ type: 'text', text: 'Ovale noir', marks: [{ type: 'bold' }] });
-    expect(paras[2].content[1]).toEqual({ type: 'text', text: ', « N. crural ».' });
+    expect(paras[2].content[1]).toEqual({ type: 'text', text: ', «\u00a0N. crural\u00a0».' });
     // « \n » = nouveau paragraphe
-    expect(b2.content.content.slice(1).map((p) => p.content[0].text)).toEqual(['Latérale à la veine.', 'Pouls palpable ici.']);
+    expect(b2.content.content.slice(1).map((p) => p.content[0].text)).toEqual(['Latérale à la veine.', 'Pouls palpable ici (ilio\u2011fémoral).']);
     const b3 = boite('Atlas');
     expect(b3.fleches).toHaveLength(2);
     expect(b3.fleches[1]).toMatchObject({ type: 'souple', x: 0.5, y: 0.5 });
@@ -105,7 +110,7 @@ describe('aller-retour export → import', () => {
     expect(doc.pages).toEqual([{ page: 2, empreinte: 'Colonne vertébrale cervicale atlas axis et suite' }, { page: 3, empreinte: 'Région inguinale' }]);
     // lisible : le texte exporté est celui du fichier (étiquette, titre, morceaux en gras)
     const b1 = doc.boites.find((b) => b.titre === 'Nerf fémoral');
-    expect(b1).toMatchObject({ etiquette: 'Ajout · ce qu\'a dit la prof', texte: [{ t: 'Ovale noir', gras: true }, { t: ', « N. crural ».' }] });
+    expect(b1).toMatchObject({ etiquette: 'Ajout · ce qu\'a dit la prof', texte: [{ t: 'Ovale noir', gras: true }, { t: ', «\u00a0N. crural\u00a0».' }] });
     expect(b1.contenu).toBeUndefined(); // texte simple : pas besoin du contenu brut
     const deux = reimporter(doc);
     expect(sansIds([...deux.highlights, ...deux.annotations])).toEqual(sansIds([...un.highlights, ...un.annotations]));
@@ -172,5 +177,71 @@ describe('groupes', () => {
     const b = { id: 'b', kind: 'libre', fleches: [{ id: 'f', traitId: 't', x: 0.3, y: 0.2 }, { id: 'f2', x: 0.9, y: 0.9 }] };
     const r = A.flechesSuivantTrait(t, [[0.2, 0.2], [0.4, 0.2], [0.4, 0.4]], [b]);
     expect(r[0].apres.fleches).toEqual([{ id: 'f', traitId: 't', x: 0.4, y: 0.3 }, { id: 'f2', x: 0.9, y: 0.9 }]);
+  });
+});
+
+describe('groupes : le texte du groupe n’est jamais recouvert (10/12 soir)', () => {
+  const doc = (entete, extra = {}) => A.lireAnnotations(JSON.stringify({ format: 'medrevise-annotations', version: 1, boites: [
+    { cle: 'g', type: 'groupe', page: 1, x: 0.1, y: 0.5, largeur: 0.4, hauteur: 0.1, couleur: '#0e7c86', titre: 'Compartiment neuro-musculaire', texte: [{ t: 'En dehors (zone pointillée).' }], ...(entete ? { entete } : {}), ...extra },
+    { cle: 'a', type: 'boite', parent: 'g', page: 1, x: 0.12, y: 0.505, largeur: 0.12, hauteur: 0.08, couleur: '#5b9bcb', titre: 'Muscle ilio‑psoas' },
+    { cle: 'b', type: 'boite', parent: 'g', page: 1, x: 0.3, y: 0.505, largeur: 0.12, hauteur: 0.08, couleur: '#5b9bcb', titre: 'Nerf fémoral' },
+  ] })).doc;
+  const construire = (d) => A.construireImport(d, fab, { ...OPTS, genId, ratioPage: () => 0.75 });
+  const parts = (r) => { const g = r.annotations.find((a) => a.groupe); return { g, e: r.annotations.filter((a) => a.parentId === g.id) }; };
+  const hTexte = (g, l) => A.estimerHauteurTexte(g.content, l, { taille: g.taille1000, ratio: 0.75 });
+  it('« haut » (défaut) : sous-boîtes sous le texte, groupe agrandi, signalé', () => {
+    const r = construire(doc(null));
+    const { g, e } = parts(r);
+    expect(g.entete).toBe('haut');
+    const bas = g.y + hTexte(g, g.width);
+    for (const x of e) { expect(x.y).toBeGreaterThanOrEqual(bas); expect(x.y + x.height).toBeLessThanOrEqual(g.y + g.height + 1e-9); }
+    expect(r.notes[0]).toMatch(/2 sous-boîtes décalées hors du texte du groupe \(dessous\)/);
+  });
+  it('« gauche » : colonne de texte à gauche, sous-boîtes à côté', () => {
+    const { g, e } = parts(construire(doc('gauche', { largeur_entete: 0.3 })));
+    expect(g).toMatchObject({ entete: 'gauche', largeurEntete: 0.3 });
+    const z = A.zoneEntete(g, hTexte(g, g.width * 0.3));
+    for (const x of e) expect(x.x).toBeGreaterThanOrEqual(z.x + z.w);
+    expect(g.height).toBeGreaterThanOrEqual(z.h - 1e-9);
+  });
+  it('« droite » : colonne à droite, sous-boîtes à gauche de la colonne', () => {
+    const { g, e } = parts(construire(doc('droite', { largeur_entete: 0.35 })));
+    const z = A.zoneEntete(g, hTexte(g, g.width * 0.35));
+    for (const x of e) expect(x.x + x.width).toBeLessThanOrEqual(z.x + 1e-9);
+  });
+  it('sans chevauchement : rien ne bouge, rien n’est signalé', () => {
+    const r = A.agencerGroupe({ x: 0.1, y: 0.1, width: 0.5, height: 0.3, entete: 'haut' }, [{ id: 'a', x: 0.12, y: 0.25, width: 0.1, height: 0.05 }], () => 0.05);
+    expect(r.decales).toEqual([]);
+    expect(r.enfants.get('a')).toEqual({ x: 0.12, y: 0.25 });
+  });
+});
+
+describe('couleurs du fichier et typographie (10/12 soir)', () => {
+  const d = A.lireAnnotations(JSON.stringify({ format: 'medrevise-annotations', version: 1, boites: [
+    { cle: 'b', page: 1, x: 0.1, y: 0.1, largeur: 0.3, hauteur: 0.1, couleur: 'bleu', fond: 'transparent', fond_hex: '#eef4fb', bord_hex: '#2563eb', titre_hex: '#1e3a8a', etiquette_hex: '#64748b', texte_hex: '#111827',
+      etiquette: 'Ajout', titre: 'Muscle ilio‑psoas', texte: [{ t: 'Ovale noir, « N. crural ».' }], fleche: { x: 0.5, y: 0.5, couleur_hex: '#dc2626' } },
+    { cle: 'c', page: 1, x: 0.5, y: 0.1, largeur: 0.3, hauteur: 0.1, couleur: '#5b9bcb' },
+  ] })).doc;
+  const r = A.construireImport(d, fab, { ...OPTS, genId });
+  const [b, c] = r.annotations;
+  it('fond opaque, bord, texte, titre, étiquette, flèche : les hex du fichier', () => {
+    expect(b).toMatchObject({ fondHex: '#eef4fb', bordHex: '#2563eb', couleurTexte: '#111827', sansCesure: true });
+    expect(b.content.content[0].content[0].marks).toContainEqual({ type: 'textStyle', attrs: expect.objectContaining({ color: '#64748b' }) });
+    expect(b.content.content[1].content[0].marks).toEqual([{ type: 'bold' }, { type: 'textStyle', attrs: { color: '#1e3a8a' } }]);
+    expect(b.fleches[0].couleur).toBe('#dc2626');
+  });
+  it('sans fond_hex : un fond clair OPAQUE de la couleur (plus de transparence)', () => {
+    expect(c.fondHex).toBe(A.eclaircir('#5b9bcb'));
+    expect(c.fondHex).toMatch(/^#[0-9a-f]{6}$/);
+  });
+  it('insécables gardés (U+00A0, U+2011), guillemets collés par des insécables', () => {
+    expect(b.content.content[1].content[0].text).toBe('Muscle ilio‑psoas');
+    expect(b.content.content[2].content[0].text).toBe('Ovale noir, « N. crural ».');
+  });
+  it('export → import : couleurs et en-tête revenus à l’identique', () => {
+    const exp = A.construireExport({ pages: [1], highlights: [], annotations: r.annotations, connecteursDe }).doc;
+    expect(exp.boites[0]).toMatchObject({ fond_hex: '#eef4fb', bord_hex: '#2563eb', texte_hex: '#111827', titre_hex: '#1e3a8a', etiquette_hex: '#64748b', fleche: expect.objectContaining({ couleur_hex: '#dc2626' }) });
+    const deux = A.construireImport(A.lireAnnotations(JSON.stringify(exp)).doc, fab, { ...OPTS, genId });
+    expect(sansIds(deux.annotations)).toEqual(sansIds(r.annotations));
   });
 });

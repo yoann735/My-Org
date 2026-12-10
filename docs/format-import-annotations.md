@@ -63,13 +63,27 @@ redimensionner, couleur, épaisseur, supprimer).
 | `parent` | pour une sous-boîte : la `cle` de son groupe |
 | `page`, `x`, `y`, `largeur`, `hauteur` | position et taille (fractions de page) — la largeur est respectée telle quelle ; la boîte grandit vers le bas si le texte dépasse la hauteur |
 | `couleur` | id de la palette (`jaune-franc`, `bleu`, `rouge`, `vert`…) ou hex `#rrggbb` |
-| `fond` | `"teinte"` (défaut), `"transparent"` ou `"plein"` |
+| `fond` | `"teinte"` (défaut), `"transparent"` ou `"plein"` — sans `fond_hex`, une boîte teintée (et **toute** sous-boîte) reçoit un fond clair **opaque** tiré de `couleur` |
+| `fond_hex` | fond **opaque** (passe avant `couleur` / `fond`) |
+| `bord_hex` | couleur du bord |
+| `titre_hex`, `etiquette_hex`, `texte_hex` | couleur du titre (en gras), de l'étiquette (en petit), du texte |
+| `entete` | groupe seulement : où s'écrit son texte — `"haut"` (défaut), `"gauche"` ou `"droite"` |
+| `largeur_entete` | groupe, `gauche` / `droite` : largeur de la colonne de texte, en fraction de la largeur du groupe (défaut 0,3) |
 | `taille` | taille du texte en px d'une page de 1000 px (défaut 13) |
 | `etiquette` | petit texte en italique gris en tête (« Ajout · ce qu'a dit la prof ») |
 | `titre` | une ligne en gras |
 | `texte` | liste de morceaux `{ "t": "…", "gras": true, "italique": true, "souligne": true, "barre": true, "couleur": "#hex" }` (tous facultatifs sauf `t`) ; un `\n` dans `t` ouvre un nouveau paragraphe |
 | `fleche` / `fleches` | une flèche, ou une liste |
 | `contenu`, `rendu` | écrits par l'export pour un aller-retour exact (texte riche brut, réglages de rendu) ; à ne pas produire à la main |
+
+**Le texte d'un groupe n'est jamais recouvert par ses sous-boîtes.** `entete: "haut"` : étiquette, titre et texte en
+haut, les sous-boîtes dessous ; `"gauche"` / `"droite"` : le texte dans une colonne de ce côté (`largeur_entete`), sur
+toute la hauteur du groupe, les sous-boîtes dans le reste. À l'import, une sous-boîte qui chevauche la zone de texte
+est décalée dans la zone libre, le groupe s'agrandit pour la contenir (et pour son texte), une boîte voisine qu'il
+recouvrirait descend juste dessous — tout est signalé dans l'aperçu. La hauteur du texte est **mesurée** dans le
+lecteur (vrai rendu), et chaque boîte importée prend au moins la hauteur réelle de son texte. À l'écran, la même règle
+vaut en permanence (texte tapé dans le groupe, déplacement ou redimension à la main, « Grouper ») : une sous-boîte
+n'est jamais affichée sur le texte de son groupe. L'export PDF annoté applique la même règle.
 
 **Groupe** : une boîte qui contient d'autres boîtes. Déplacer le groupe déplace ses sous-boîtes (une seule entrée
 d'Annuler) ; chaque sous-boîte garde sa flèche et reste modifiable seule ; le groupe a sa propre flèche. Le groupe est
@@ -86,8 +100,24 @@ boîtes »), puis **Grouper** dans le bandeau ; sur un groupe, « … » › **D
 | `points` | points de contrôle, dans l'ordre (pour contourner du texte) — facultatif |
 | `vers_surlignage` / `vers_contour` / `vers_boite` | la `cle` visée : la flèche y est **reliée** (comme une flèche posée à la main sur un surlignage). Sans `x`/`y`, le bout est calculé : bord du surlignage le plus proche de la boîte, point du contour le plus proche, centre de la boîte |
 | `courbe` | `true` : courbe passant par les points (sinon segments droits) |
+| `couleur_hex` | couleur de la flèche |
 
 Une flèche reliée à un contour suit le contour quand on le déplace ou le redimensionne.
+
+## Typographie
+
+- Les espaces insécables (U+00A0) et traits d'union insécables (U+2011) du fichier sont gardés tels quels.
+- À l'import, une espace ordinaire juste après « ou juste avant » devient insécable (un guillemet ne reste jamais seul
+  en fin de ligne), et un trait d'union entre deux lettres devient insécable (« ilio‑psoas » n'est jamais coupé).
+- Les boîtes importées n'ont aucune césure ni coupure dans un mot (`sansCesure`) : une ligne ne se coupe qu'aux
+  espaces ordinaires — à l'écran comme dans l'export PDF.
+
+## Couleurs à la main : 9 familles × 3 tons
+
+Le sélecteur de couleur d'une boîte (mini barre › Fond de la boîte) propose aussi « Familles » : bleu, rouge, violet,
+vert, ambre, rose, cyan, magenta, ardoise, en foncé / moyen / clair. Une famille pose d'un coup un fond clair opaque,
+le bord, un texte foncé et la couleur des nouvelles flèches (`couleur`). Une couleur simple, ou le bouton de fond,
+retire la famille (rendu d'avant).
 
 ## Contrôle des pages (empreintes)
 
@@ -104,7 +134,8 @@ groupe parent introuvable (boîte posée seule), cible de flèche introuvable.
 
 Rien de neuf côté stockage, seulement des champs facultatifs (absents = rendu d'avant, aucune migration) :
 
-- boîte (`kind: 'libre'`) : `groupe: true` (groupe), `parentId` (sous-boîte) ;
+- boîte (`kind: 'libre'`) : `groupe: true` (groupe), `parentId` (sous-boîte), `entete` et `largeurEntete` (groupe),
+  `fondHex`, `bordHex`, `couleurTexte` (couleurs hex, fond opaque), `sansCesure` ;
 - flèche : `traitId` (reliée à un contour ou un trait, comme `surlignageId`) ;
 - trait (`kind: 'trait'`) : `ferme: true` (contour), `pointille: true`, `fond` (opacité) ;
 - toute annotation importée : `importId` + `source: "claude"`.
@@ -118,8 +149,14 @@ Les boîtes importées ont le gabarit « carte » des boîtes faites à la main,
 - Pas disponible pour un document créé dans l'app ni pour une fiche HTML (pages sans numéro de PDF).
 - L'export PDF annoté dessine le texte des boîtes sans le gras ni l'étiquette en petit (comme pour toutes les boîtes).
 - Déplacer un groupe ne bouge ni le bout ni les points de contrôle des flèches de ses boîtes (ils visent la page).
+- Export PDF : le gras / la couleur s'appliquent par paragraphe entier (un mot en gras au milieu d'une ligne y est
+  en maigre) ; à l'écran, tout est fidèle.
+- Un mot très long sans espace peut dépasser d'une boîte étroite (il n'est jamais coupé).
 
 ## Exemple complet
+
+_(à jour du 10/12 soir : en-tête de groupe en colonne gauche, couleurs hex, flèches colorées, trait d'union insécable —
+la version de référence est le fichier `tests/import-annotations/exemple.json`)_
 
 Le fichier `tests/import-annotations/exemple.json` couvre tous les cas : groupe, sous-boîtes, flèche avec points,
 flèche vers un surlignage (avec et sans `x`/`y`), flèche vers un contour, contour pointillé, gras, italique,
@@ -132,32 +169,146 @@ flèche vers un surlignage (avec et sans `x`/`y`), flèche vers un contour, cont
   "document": "5.1 Ostéo_Arthro Colonne_vf",
   "repere": "fractions de page [0,1], origine en haut à gauche",
   "pages": [
-    { "page": 2, "empreinte": "Colonne vertébrale cervicale atlas axis" },
-    { "page": 3, "empreinte": "Région inguinale compartiment neuro-musculaire" }
+    {
+      "page": 2,
+      "empreinte": "Colonne vertébrale cervicale atlas axis"
+    },
+    {
+      "page": 3,
+      "empreinte": "Région inguinale compartiment neuro-musculaire"
+    }
   ],
   "surlignages": [
-    { "cle": "s1", "page": 3, "rects": [[0.42, 0.31, 0.18, 0.025]], "couleur": "jaune-franc", "texte": "nerf fémoral" },
-    { "cle": "s2", "page": 2, "rects": [[0.10, 0.20, 0.30, 0.03], [0.10, 0.235, 0.22, 0.03]], "couleur": "#7ec8ff" }
+    {
+      "cle": "s1",
+      "page": 3,
+      "rects": [[0.42, 0.31, 0.18, 0.025]],
+      "couleur": "jaune-franc",
+      "texte": "nerf fémoral"
+    },
+    {
+      "cle": "s2",
+      "page": 2,
+      "rects": [[0.1, 0.2, 0.3, 0.03], [0.1, 0.235, 0.22, 0.03]],
+      "couleur": "#7ec8ff"
+    }
   ],
   "contours": [
-    { "cle": "c1", "page": 3, "points": [[0.40, 0.45], [0.62, 0.44], [0.66, 0.60], [0.44, 0.64]], "couleur": "#0e7c86", "pointille": true }
+    {
+      "cle": "c1",
+      "page": 3,
+      "points": [[0.4, 0.45], [0.62, 0.44], [0.66, 0.6], [0.44, 0.64]],
+      "couleur": "#0e7c86",
+      "pointille": true,
+      "fond": 0.08
+    }
   ],
   "boites": [
-    { "cle": "g1", "type": "groupe", "page": 3, "x": 0.70, "y": 0.08, "largeur": 0.27, "hauteur": 0.42,
-      "couleur": "#0e7c86", "fond": "teinte", "titre": "Compartiment neuro-musculaire",
-      "texte": [ { "t": "En dehors (zone pointillée)." } ],
-      "fleche": { "x": 0.66, "y": 0.52, "points": [[0.68, 0.48]], "vers_contour": "c1" } },
-    { "cle": "b1", "type": "boite", "parent": "g1", "page": 3, "x": 0.715, "y": 0.17, "largeur": 0.24, "hauteur": 0.10,
-      "couleur": "bleu", "fond": "teinte", "etiquette": "Ajout · ce qu'a dit la prof", "titre": "Nerf fémoral",
-      "texte": [ { "t": "Ovale noir", "gras": true }, { "t": ", « N. crural »." } ],
-      "fleche": { "x": 0.60, "y": 0.3225, "points": [[0.66, 0.26], [0.63, 0.30]], "vers_surlignage": "s1" } },
-    { "cle": "b2", "type": "boite", "parent": "g1", "page": 3, "x": 0.715, "y": 0.30, "largeur": 0.24, "hauteur": 0.08,
-      "couleur": "rouge", "fond": "transparent", "titre": "Artère fémorale",
-      "texte": [ { "t": "Latérale à la veine.\nPouls palpable ici." } ],
-      "fleche": { "vers_surlignage": "s1" } },
-    { "cle": "b3", "type": "boite", "page": 2, "x": 0.55, "y": 0.15, "largeur": 0.3, "hauteur": 0.07, "couleur": "jaune-franc",
-      "texte": [ { "t": "Atlas", "gras": true }, { "t": " : pas de corps vertébral, " }, { "t": "à retenir", "italique": true }, { "t": "." } ],
-      "fleches": [ { "vers_surlignage": "s2" }, { "x": 0.5, "y": 0.5, "courbe": true, "points": [[0.6, 0.35]] } ] }
+    {
+      "cle": "g1",
+      "type": "groupe",
+      "page": 3,
+      "x": 0.55,
+      "y": 0.08,
+      "largeur": 0.42,
+      "hauteur": 0.42,
+      "entete": "gauche",
+      "largeur_entete": 0.35,
+      "couleur": "#0e7c86",
+      "fond": "teinte",
+      "fond_hex": "#e6f2f3",
+      "bord_hex": "#0e7c86",
+      "titre_hex": "#0b5560",
+      "etiquette_hex": "#5f7f83",
+      "etiquette": "Ajout · ce qu'a dit la prof",
+      "titre": "Compartiment neuro-musculaire",
+      "texte": [
+        { "t": "En dehors (zone pointillée)." }
+      ],
+      "fleche": {
+        "x": 0.66,
+        "y": 0.52,
+        "points": [[0.68, 0.48]],
+        "vers_contour": "c1"
+      }
+    },
+    {
+      "cle": "b1",
+      "type": "boite",
+      "page": 3,
+      "x": 0.715,
+      "y": 0.17,
+      "largeur": 0.24,
+      "hauteur": 0.1,
+      "couleur": "bleu",
+      "fond": "teinte",
+      "fond_hex": "#eef4fb",
+      "bord_hex": "#2563eb",
+      "titre_hex": "#1e3a8a",
+      "etiquette_hex": "#64748b",
+      "texte_hex": "#111827",
+      "etiquette": "Ajout · ce qu'a dit la prof",
+      "titre": "Nerf fémoral",
+      "texte": [
+        { "t": "Ovale noir", "gras": true },
+        { "t": ", « N. crural »." }
+      ],
+      "fleche": {
+        "x": 0.6,
+        "y": 0.3225,
+        "points": [[0.66, 0.26], [0.63, 0.3]],
+        "vers_surlignage": "s1",
+        "couleur_hex": "#2563eb"
+      },
+      "parent": "g1"
+    },
+    {
+      "cle": "b2",
+      "type": "boite",
+      "page": 3,
+      "x": 0.715,
+      "y": 0.3,
+      "largeur": 0.24,
+      "hauteur": 0.08,
+      "couleur": "rouge",
+      "fond": "transparent",
+      "titre": "Artère fémorale",
+      "texte": [
+        { "t": "Latérale à la veine.\nPouls palpable ici (ilio‑fémoral)." }
+      ],
+      "fleche": {
+        "vers_surlignage": "s1"
+      },
+      "parent": "g1"
+    },
+    {
+      "cle": "b3",
+      "type": "boite",
+      "page": 2,
+      "x": 0.55,
+      "y": 0.15,
+      "largeur": 0.3,
+      "hauteur": 0.07,
+      "couleur": "jaune-franc",
+      "texte": [
+        { "t": "Atlas", "gras": true },
+        { "t": " : pas de corps vertébral, " },
+        { "t": "à retenir", "italique": true },
+        { "t": "." }
+      ],
+      "fleches": [
+        {
+          "vers_surlignage": "s2",
+          "couleur_hex": "#b45309"
+        },
+        {
+          "x": 0.5,
+          "y": 0.5,
+          "courbe": true,
+          "points": [[0.6, 0.35]]
+        }
+      ]
+    }
   ]
 }
 ```

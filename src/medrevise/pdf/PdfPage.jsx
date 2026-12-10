@@ -36,6 +36,8 @@ import { BoutonTaille } from './ChoixTaille.jsx';
 import { contientTailles, contenuSansTailles } from '../lib/taillesTexte.js';
 import { lisser3, arrondirPoints, cheminCatmull, cheminDroit, cheminTrait, densifier, morceauxHors, OPACITE_SURLIGNEUR_CRAYON } from './crayon.js';
 import { suivreImage } from './attaches.js';
+import { FAMILLES_BOITES, champsFamille } from '../lib/palette.js';
+import { agencerGroupe, LARGEUR_ENTETE } from '../lib/annotationsCompletes.js';
 import { Icon } from '../../shared/Icon.jsx';
 import { outputScaleFor } from './pdfjsSetup.js';
 import { cleRendu, lireRendu, lireRenduProche, garderRendu, planifierRendu, alignerCanvas } from './rendusPages.js';
@@ -828,11 +830,26 @@ export function PdfPageContent({
   /* (10/12) GROUPE EN COURS DE DÉPLACEMENT : ses sous-boîtes suivent à l'écran pendant le geste (l'écriture, elle, se
      fait en une entrée d'Annuler au relâchement — PdfReader#majBoite) */
   const [glisseGroupe, setGlisseGroupe] = useState(null); // { id, dx, dy }
+  /* (10/12 soir) LE TEXTE D'UN GROUPE N'EST JAMAIS RECOUVERT : chaque groupe signale la hauteur réelle de son texte
+     (`entetes`) ; une sous-boîte qui chevaucherait la zone de texte est AFFICHÉE dessous / à côté, et le groupe
+     affiché assez grand pour la contenir (lib/annotationsCompletes.js#agencerGroupe). Rien n'est écrit ici. */
+  const [entetes, setEntetes] = useState({});
+  const signalerEntete = useRef((id, h) => setEntetes((m) => (!(h > 0) || (m[id] != null && Math.abs(m[id] - h) < 2e-3) ? m : { ...m, [id]: h }))).current;
   const boitesVues = useMemo(() => {
     const groupes = (boites || []).filter((b) => b.groupe), autres = (boites || []).filter((b) => !b.groupe);
-    const liste = [...groupes, ...autres]; // un groupe est dessous ses sous-boîtes (ordre du DOM)
-    return glisseGroupe ? liste.map((b) => (b.parentId === glisseGroupe.id ? { ...b, x: b.x + glisseGroupe.dx, y: b.y + glisseGroupe.dy } : b)) : liste;
-  }, [boites, glisseGroupe]);
+    let liste = [...groupes, ...autres]; // un groupe est dessous ses sous-boîtes (ordre du DOM)
+    if (glisseGroupe) liste = liste.map((b) => (b.parentId === glisseGroupe.id ? { ...b, x: b.x + glisseGroupe.dx, y: b.y + glisseGroupe.dy } : b));
+    for (const g of groupes) {
+      if (entetes[g.id] == null || (glisseGroupe && glisseGroupe.id === g.id)) continue;
+      // hauteur AFFICHÉE des sous-boîtes (leur texte peut les rendre plus hautes que leur minimum enregistré)
+      const enfants = liste.filter((b) => b.parentId === g.id).map((b) => (cadres[b.id] && cadres[b.id].h > b.height ? { ...b, height: cadres[b.id].h } : b));
+      if (!enfants.length) continue;
+      const r = agencerGroupe(g, enfants, () => entetes[g.id]);
+      liste = liste.map((b) => (b.id === g.id ? { ...b, ...r.groupe }
+        : b.parentId === g.id && r.decales.includes(b.id) ? { ...b, ...r.enfants.get(b.id) } : b));
+    }
+    return liste;
+  }, [boites, glisseGroupe, entetes, cadres]);
   const liesFormes = new Set((boites || []).filter((b) => b.id === activeEditId && b.formeId).map((b) => b.formeId));
 
   return (
@@ -1042,7 +1059,7 @@ export function PdfPageContent({
       {boitesVues.map((b) => (
         <NoteBox key={b.id} boite={b} echelle={scale} active={b.id === activeEditId}
           onGlisserGroupe={b.groupe ? (dx, dy) => setGlisseGroupe(dx == null ? null : { id: b.id, dx, dy }) : null}
-          enGroupement={!!(groupement && groupement.has(b.id))} onBasculerGroupement={onBasculerGroupement} onDegrouper={onDegrouper}
+          enGroupement={!!(groupement && groupement.has(b.id))} onBasculerGroupement={onBasculerGroupement} onDegrouper={onDegrouper} onEntete={b.groupe ? signalerEntete : null}
           editor={b.id === activeEditId ? activeEditor : null}
           onActivate={onActivateEdit}
           onGeste={(enCours) => { gesteBoite.current = enCours; }}
@@ -1109,6 +1126,8 @@ export const FONDS_BOITE = [
 ];
 export function styleFondBoite(boite, fondNoir = false) {
   const hex = couleurHex(boite.couleur);
+  // (10/12 soir) couleurs données en hex (import « medrevise-annotations », familles de la palette) : fond OPAQUE
+  if (boite.fondHex) return { background: boite.fondHex, borderColor: boite.bordHex || hex, color: boite.couleurTexte || '#16162a' };
   if (!boite.fond) return { background: avecAlpha(hex, opaciteFondBoite(boite.couleur)), ...(opaciteFondBoite(boite.couleur) < 0.9 ? { borderColor: hex } : {}) };
   const n = parseInt(hex.slice(1), 16);
   const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
@@ -1133,7 +1152,7 @@ function useApparition(visible, ms = 120) {
 function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprimer, onModifier, onApercu = null, enAncrage = false, viseSurlignage = false, viseAjout = false, onDemanderAncrage, pageWidth, pageHeight, texteProche, variante = 'boite', echelle = ECHELLE_REF, fondNoir = false, flechesInteractives = true,
   selectionne = false, onSelectionner = () => {}, selConn = null, onSelConn = () => {}, cadres = null, onCadre = null, onTransferer = null,
   onVersFlashcard = null, enCarte = false, onImageBoite = null, outil = 'main', couleurSurligneur = 'jaune-franc', onSurlignerImage = null, surlignagesImage = EMPTY_ARRAY,
-  onGlisserGroupe = null, enGroupement = false, onBasculerGroupement = null, onDegrouper = null }) {
+  onGlisserGroupe = null, enGroupement = false, onBasculerGroupement = null, onDegrouper = null, onEntete = null }) {
   /* UN SEUL REPÈRE : LA PAGE (04/10, docs/compte-rendu-zoom-annotations.md). Position,
      épingle, connecteurs ET taille sont des fractions de page. La boîte est mise en page
      à l'échelle de RÉFÉRENCE (160 % : refW × refH, police 13 px…) puis mise à l'échelle
@@ -1274,7 +1293,12 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
   const [apercuTaille, setApercuTaille] = useState(null);
   const tailleEff = taille1000De(boite, texteLibre ? 15 : 13, refW);
   const tailleVue = apercuTaille != null ? apercuTaille : Number.isFinite(boite.taille1000) || Number.isFinite(boite.tailleTexte) ? tailleEff : null;
-  const styleCorps = tailleVue != null ? { fontSize: `calc(var(--lp) * ${+(tailleVue / 10).toFixed(4)})` } : undefined;
+  /* (10/12 soir) GROUPE : son texte en colonne à gauche / à droite (`entete`), sur toute la hauteur — ses sous-boîtes
+     occupent le reste (PdfPageContent les tient hors de cette zone) ; texte d'une couleur donnée (`couleurTexte`) */
+  const colonne = boite.groupe && (boite.entete === 'gauche' || boite.entete === 'droite')
+    ? { width: `${((Number(boite.largeurEntete) > 0 ? boite.largeurEntete : LARGEUR_ENTETE) * 100).toFixed(2)}%`, ...(boite.entete === 'droite' ? { marginLeft: 'auto' } : {}) } : null;
+  const styleCorps = tailleVue != null || colonne || (boite.couleurTexte && !boite.grille && !boite.fondHex)
+    ? { ...(tailleVue != null ? { fontSize: `calc(var(--lp) * ${+(tailleVue / 10).toFixed(4)})` } : {}), ...(colonne || {}), ...(boite.couleurTexte && !boite.grille ? { color: boite.couleurTexte } : {}) } : undefined;
   const [apercuBord, setApercuBord] = useState(null);
   const avecBord = !texteLibre && (boite.fond === 'transparent' || boite.fond === 'teinte');
   const bord1000 = apercuBord != null ? apercuBord : Number.isFinite(boite.bord1000) ? boite.bord1000 : null;
@@ -1298,6 +1322,18 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
   const bHaut = (mot || grille) && hautVue ? (hautVue * k) / (pageHeight || 1) : Math.max(b.height, (hautVue * k) / (pageHeight || 1)); // hauteur affichée
   // cadre AFFICHÉ (fractions de page), signalé à la page : une flèche rattachée à cette boîte finit sur son bord
   useEffect(() => { if (onCadre) onCadre(boite.id, boite.reduite ? null : { x: b.x, y: b.y, w: bLarg, h: bHaut }); }, [b.x, b.y, bLarg, bHaut, boite.reduite]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* (10/12 soir) GROUPE : hauteur RÉELLE de son texte (marges comprises, fraction de page), signalée à la page — ses
+     sous-boîtes sont tenues hors de cette zone, quoi qu'on tape ou redimensionne */
+  useLayoutEffect(() => {
+    if (!boite.groupe || !onEntete || !boiteRef.current) return;
+    // le bas du TEXTE (dernier bloc), pas celui du corps : le corps s'étire avec la boîte (sinon la zone grandirait sans fin)
+    const blocs = boiteRef.current.querySelectorAll('.nb-body p, .nb-body h1, .nb-body h2, .nb-body h3, .nb-body ul, .nb-body ol, .nb-body blockquote');
+    if (!blocs.length) return;
+    const haut = boiteRef.current.getBoundingClientRect().top;
+    let bas = 0; blocs.forEach((el) => { const r = el.getBoundingClientRect(); if (r.height) bas = Math.max(bas, r.bottom); });
+    const pb = parseFloat(getComputedStyle(boiteRef.current).paddingBottom) || 0;
+    onEntete(boite.id, (bas - haut + pb * k) / (pageHeight || 1));
+  });
   useEffect(() => () => { if (onCadre) onCadre(boite.id, null); }, [boite.id]); // eslint-disable-line react-hooks/exhaustive-deps
   /* ÉPINGLE (ancre) d'avant le 20/10 : le point de la fiche auquel la boîte se rapporte ; une boîte épinglée ET réduite
      devient une pastille posée SUR ce passage. */
@@ -1475,10 +1511,12 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
       onCouleur: (c) => onModifier(boite, { couleurTexte: c === AUCUNE ? null : c }, 'Couleur du texte') }
       : fmt.couleur;
   const itemsFond = [
-    { cle: 'couleur', couleur: boite.couleur, titre: boite.postit ? 'Couleur du post-it' : 'Fond de la boîte (couleur)', onApercu, onCouleur: (c) => onModifier(boite, { couleur: c }, 'Couleur de la boîte') },
+    { cle: 'couleur', couleur: boite.couleur, titre: boite.postit ? 'Couleur du post-it' : 'Fond de la boîte (couleur)', onApercu, familles: boite.postit ? null : FAMILLES_BOITES,
+      // (10/12) une famille pose fond opaque + bord + texte assortis ; une couleur simple les retire (rendu d'avant)
+      onCouleur: (c) => { const fam = champsFamille(c); onModifier(boite, fam || { couleur: c, ...(boite.fondHex ? { fondHex: null, bordHex: null, couleurTexte: null } : {}) }, 'Couleur de la boîte'); } },
     { cle: 'fond', icone: <span className={'nb-fond-ic ' + FONDS_BOITE[iFond].id} style={{ '--c': couleurBoite }} aria-hidden="true" />,
       titre: `Fond : ${FONDS_BOITE[iFond].label.toLowerCase()} — cliquer pour « ${fondSuivant.label.toLowerCase()} » (plein → transparent → teinté)`,
-      onClick: () => { ecrireFondBoiteDefaut(fondSuivant.id); onModifier(boite, { fond: fondSuivant.id }, 'Fond de la boîte'); } },
+      onClick: () => { ecrireFondBoiteDefaut(fondSuivant.id); onModifier(boite, { fond: fondSuivant.id, ...(boite.fondHex ? { fondHex: null, bordHex: null, couleurTexte: null } : {}) }, 'Fond de la boîte'); } },
   ];
   /* (25/10) IMAGE DE LA BOÎTE : « Image » ajoute (choix d'un fichier ; aussi ⌘V et glisser-déposer sur la boîte) ; avec une
      image, le même bouton ouvre : au-dessus / en dessous du texte · Remplacer… · Retirer */
@@ -1635,7 +1673,7 @@ function NoteBox({ boite, active, editor, onActivate, onGeste, onMaj, onSupprime
       <MiniBarre ancre={ancreBarre} pageWidth={pageWidth} pageHeight={pageHeight} items={itemsBoite} classe={enAncrage ? 'vise' : ''} />
     )}
     <div ref={boiteRef} data-boite={boite.id} data-objet={boite.id}
-      className={'note-box sel-objet' + (ajustee ? ' ajustee' : '') + (mot ? ' mot' : boite.compacte ? ' compacte' : '') + (carte ? ' carte' : '') + (!texteLibre && boite.fond ? ' fond-' + boite.fond : '') + (texteLibre ? ' texte-libre' : '') + (active ? ' active' : '') + (selectionne || active ? ' selectionnee' : '') + (enGeste ? ' en-geste' : '') + (enAncrage ? ' en-ancrage' : '') + (texteLibre && !extraitBrut ? ' vide' : '') + (boite.postit ? ' postit' : '') + (grille ? ' boite-tableau' : '') + (verrou ? ' verrouillee' : '') + (boite.groupe ? ' groupe' : '') + (enGroupement ? ' en-groupement' : '')} style={style}
+      className={'note-box sel-objet' + (ajustee ? ' ajustee' : '') + (mot ? ' mot' : boite.compacte ? ' compacte' : '') + (carte ? ' carte' : '') + (!texteLibre && boite.fond ? ' fond-' + boite.fond : '') + (texteLibre ? ' texte-libre' : '') + (active ? ' active' : '') + (selectionne || active ? ' selectionnee' : '') + (enGeste ? ' en-geste' : '') + (enAncrage ? ' en-ancrage' : '') + (texteLibre && !extraitBrut ? ' vide' : '') + (boite.postit ? ' postit' : '') + (grille ? ' boite-tableau' : '') + (verrou ? ' verrouillee' : '') + (boite.groupe ? ' groupe' : '') + (enGroupement ? ' en-groupement' : '') + (boite.sansCesure ? ' sans-cesure' : '')} style={style}
       onPointerDown={appui} onDoubleClick={(e) => { if (!active) { e.stopPropagation(); activer(e); } }}>
       {/* (21/10) plus de poignée de déplacement : le bandeau des boîtes d'avant reste un simple bandeau (même rendu),
           il ne porte plus que l'état (épinglée) et le badge « IA / orig. » */}

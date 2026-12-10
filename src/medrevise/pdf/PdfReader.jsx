@@ -67,7 +67,7 @@ import { useAnnotHistorique, cmdCreer, cmdSupprimer, cmdModifier, cmdGroupe, cib
 import { imageDuPressePapier } from '../lib/collerImage.js';
 import { tailleImage } from './ImageBoite.jsx';
 import { planMots } from '../lib/resurlignage.js';
-import { RICH_EXTENSIONS } from '../documents/lib/richtext.js';
+import { RICH_EXTENSIONS, richToHTML } from '../documents/lib/richtext.js';
 import { AddItemModal, PasteJsonForm } from '../components/AddItemForm.jsx';
 import { AllPromptsModal } from '../components/CoursePromptsMenu.jsx';
 import { buildCourseExportFromParts } from '../lib/courseExport.js';
@@ -3649,6 +3649,30 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
     return m;
   };
   const couleurValide = (c) => couleurHex(c, null) != null;
+  /* (10/12 soir) hauteur RÉELLE du texte d'une boîte de largeur `largeur` (fraction de page) : la boîte est mise en page,
+     invisible, dans une page affichée (mêmes styles), puis retirée — null si aucune page n'est montée (estimation alors) */
+  const ratioDePage = (n) => { const sz = pageSizes.find((p) => p.cle === n) || pageSizes[0]; return sz ? sz.height / sz.width : 0.707; };
+  const mesurerBoite = (rec, largeur) => {
+    const pageEl = document.querySelector(`.pdfr-page[data-cle="${rec.page}"]`) || document.querySelector('.pdfr-page[data-cle]');
+    if (!pageEl || !pageEl.clientWidth) return null;
+    const W = pageEl.clientWidth, H = W * ratioDePage(rec.page);
+    const d = document.createElement('div');
+    d.className = 'note-box carte sans-cesure' + (rec.fond ? ' fond-' + rec.fond : '');
+    Object.assign(d.style, { position: 'absolute', left: '0px', top: '0px', visibility: 'hidden', pointerEvents: 'none', width: largeur * W + 'px', minHeight: '0px' });
+    d.style.setProperty('--lp', W / 100 + 'px');
+    if (Array.isArray(rec.pad1000)) { d.style.setProperty('--carte-px', (rec.pad1000[0] / 1000) * W + 'px'); d.style.setProperty('--carte-py', (rec.pad1000[1] / 1000) * W + 'px'); }
+    if (Number.isFinite(rec.bord1000)) d.style.borderWidth = (rec.bord1000 / 1000) * W + 'px';
+    const corps = document.createElement('div');
+    corps.className = 'nb-body';
+    corps.style.fontSize = `calc(var(--lp) * ${+((rec.taille1000 || 13) / 10).toFixed(4)})`;
+    corps.innerHTML = richToHTML(rec.content);
+    d.appendChild(corps);
+    pageEl.appendChild(d);
+    const h = d.offsetHeight;
+    d.remove();
+    return h > 0 ? (h * 1.04) / H : null;
+  };
+  const optsImport = () => ({ hexDe: (c) => couleurHex(c, null), ratioPage: ratioDePage, mesurer: mesurerBoite });
   /** aperçu d'un fichier collé : comptes, avertissements, empreintes, décalage proposé */
   const analyserComplet = async (brut, decalage = 0) => {
     const lu = lireAnnotations(brut);
@@ -3663,12 +3687,16 @@ export function PdfReader({ ctx, source, ficheId: ficheIdProp, initialSrcTab: sr
       propose = chercherDecalage(doc, tous, numPages);
       if (propose && propose.decalage === decalage) propose = null;
     }
-    return { doc, apercu: apercuImport(doc, { nbPages: numPages, decalage, couleurValide }), empreintes, propose, decalage };
+    const apercu = apercuImport(doc, { nbPages: numPages, decalage, couleurValide });
+    // (10/12 soir) sous-boîtes décalées hors du texte de leur groupe : signalé dans l'aperçu
+    const essai = construireImport(doc, { newNoteBox, newHighlight, newTrait }, { ficheId: nsAnnot, decalage, importId: 'apercu', nbPages: numPages, couleurValide, ...optsImport() });
+    apercu.avertissements = [...apercu.avertissements, ...essai.notes];
+    return { doc, apercu, empreintes, propose, decalage };
   };
   const importerComplet = async (doc, decalage = 0) => {
     const importId = nouvelImportId();
     const { highlights: hs, annotations: ans } = construireImport(doc, { newNoteBox, newHighlight, newTrait },
-      { ficheId: nsAnnot, decalage, importId, nbPages: numPages, couleurValide, epFleche: lireTaille('fleche') });
+      { ficheId: nsAnnot, decalage, importId, nbPages: numPages, couleurValide, epFleche: lireTaille('fleche'), ...optsImport() });
     const n = hs.length + ans.length;
     if (!n) return { ok: false, texte: 'Rien à importer sur ce document.' };
     if (activeEditIdRef.current) setActiveEditId(null);

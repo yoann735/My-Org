@@ -804,3 +804,6 @@ html.mr-glisse, html.mr-glisse * { cursor: grabbing !important; }
 .pdfr-page .note-box.en-groupement { outline: 2px dashed var(--accent); outline-offset: 3px; }
 /* un groupe reste SOUS ses sous-boîtes, même pendant qu'on le déplace (elles le suivent) */
 .pdfr-page .note-box.groupe.en-geste { z-index: auto !important; }
+/* (10/12 soir) boîtes importées : jamais de mot coupé en fin de ligne (pas de césure, pas de coupure dans un mot) ;
+   les insécables du texte (U+00A0, U+2011) font le reste */
+.pdfr-page .note-box.sans-cesure .nb-body, .pdfr-page .note-box.sans-cesure .ProseMirror { overflow-wrap: normal; word-wrap: normal; word-break: normal; hyphens: manual; -webkit-hyphens: manual; }

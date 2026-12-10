@@ -112,3 +112,30 @@ export function grilleTheme() {
     ? { valeur: c.id || c.hex.toLowerCase(), hex: c.hex, label: c.label }
     : { valeur: nuance(c.hex, t), hex: nuance(c.hex, t), label: `${c.label}, ${label}` })));
 }
+
+/* ============================================================
+   FAMILLES DE COULEURS DES BOÎTES (10/12/2026, docs/format-import-annotations.md) — 9 familles × 3 tons
+   (foncé, moyen, clair). Chaque ton donne un jeu assorti : fond clair OPAQUE, bord, texte (titre) foncé, flèche.
+   Valeur choisie dans le sélecteur : « fam:<famille>:<ton> » ; la boîte reçoit { couleur (= bord, donc la flèche),
+   fondHex, bordHex, couleurTexte } — champs facultatifs, absents sur les boîtes d'avant (rendu inchangé).
+   ============================================================ */
+const FAMILLES_BASE = [
+  ['bleu', 'Bleu', '#3b82f6'], ['rouge', 'Rouge', '#ef4444'], ['violet', 'Violet', '#8b5cf6'], ['vert', 'Vert', '#22c55e'],
+  ['ambre', 'Ambre', '#f59e0b'], ['rose', 'Rose', '#ec4899'], ['cyan', 'Cyan', '#06b6d4'], ['magenta', 'Magenta', '#d946ef'], ['ardoise', 'Ardoise', '#64748b'],
+];
+const melange = (hex, cible, part) => {
+  const n = parseInt(hex.slice(1), 16), m = parseInt(cible.slice(1), 16);
+  const c = [16, 8, 0].map((d) => Math.round(((n >> d) & 255) * (1 - part) + ((m >> d) & 255) * part));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+};
+export const TONS_FAMILLE = [['fonce', 'foncé'], ['moyen', 'moyen'], ['clair', 'clair']];
+/** [{ valeur: 'fam:bleu:moyen', famille, ton, label, bord, fond, titre, fleche }] — ligne par ton, colonne par famille */
+export const FAMILLES_BOITES = TONS_FAMILLE.flatMap(([ton, tonLib]) => FAMILLES_BASE.map(([id, lib, base]) => {
+  const bord = ton === 'fonce' ? melange(base, '#000000', 0.3) : ton === 'clair' ? melange(base, '#ffffff', 0.35) : base;
+  return { valeur: `fam:${id}:${ton}`, famille: id, ton, label: `${lib} ${tonLib}`, bord, fond: melange(bord, '#ffffff', 0.87), titre: melange(base, '#000000', 0.55), fleche: bord };
+}));
+/** champs d'une boîte pour la famille choisie (null si la valeur n'en est pas une) */
+export function champsFamille(valeur) {
+  const f = FAMILLES_BOITES.find((x) => x.valeur === valeur);
+  return f ? { couleur: f.bord, fondHex: f.fond, bordHex: f.bord, couleurTexte: f.titre } : null;
+}
