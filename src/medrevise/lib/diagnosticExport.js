@@ -29,6 +29,7 @@ import { journalSuivi, lireSuivi } from '../transcription/diapos/suivi.js';
 import { journalChaine } from '../transcription/chaine.js';
 import { lireChaine, mesuresChaine } from '../transcription/engine.js';
 import { espaceAudio } from '../transcription/audioLocal.js';
+import { resumeJournaux, lireJournal } from '../transcription/journalSession.js';
 
 export const DIAGNOSTIC_SCHEMA = 'medrevise-diagnostic/1';
 
@@ -109,6 +110,16 @@ export async function construireDiagnostic() {
 
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return null; } })();
   const espaceLu = await espaceAudio().catch((e) => ({ erreur: String((e && e.message) || e) }));
+  /* (11/12, docs/compte-rendu-arrets-silencieux.md) journaux de la chaîne GARDÉS par session (relus après rechargement) :
+     taille de chacun, et le contenu complet des 3 plus récents */
+  const journauxGardes = await (async () => {
+    try {
+      const resume = await resumeJournaux();
+      const recents = [];
+      for (const r of resume.slice(0, 3)) recents.push({ sessionId: r.sessionId, evenements: (await lireJournal(r.sessionId)).map((x) => ({ ...x, t: new Date(x.t).toISOString() })) });
+      return { resume: resume.map((r) => ({ ...r, debut: Number.isFinite(r.debut) ? new Date(r.debut).toISOString() : null, fin: r.fin ? new Date(r.fin).toISOString() : null })), recents };
+    } catch (e) { return { erreur: String((e && e.message) || e) }; }
+  })();
   return {
     schema: DIAGNOSTIC_SCHEMA,
     appareil: {
@@ -149,9 +160,10 @@ export async function construireDiagnostic() {
         const m = mesuresChaine();
         return {
           pastilles: lireChaine().pastilles,
-          mesures: { phase: m.phase, capture: m.capture, ws: m.ws, reconnexions: m.reconnexions.length, service: m.service, audio: m.audio, sauvegarde: m.sauvegarde },
+          mesures: { phase: m.phase, capture: m.capture, ws: m.ws, reconnexions: m.reconnexions.length, service: m.service, audio: m.audio, sauvegarde: m.sauvegarde, garde: m.garde, rattrapage: m.rattrapage, journal: m.journal },
           audioLocal: espaceLu,
           journal: journalChaine.map((x) => ({ ...x, t: new Date(x.t).toISOString() })),
+          journauxGardes,
         };
       } catch (err) { return { erreur: String((err && err.message) || err) }; }
     })(),

@@ -15,6 +15,14 @@
 
    CONSERVATION. 30 jours, puis suppression AUTOMATIQUE de l'audio seulement — jamais du texte, qui vit dans une autre
    base (transcript_session). Purge au démarrage d'une transcription et à l'ouverture des Réglages.
+   (11/12, docs/compte-rendu-arrets-silencieux.md) SAUF l'audio « protégé » : un drapeau par session (store `sessions`,
+   champ `protege`), posé à la main dans Réglages › Audio des transcriptions, ou automatiquement sur toute session qui
+   contient un trou ou un arrêt détecté — jamais purgé automatiquement.
+
+   DÉCODAGE (11/12, cause des « aucune parole détectée ») : le décodeur Opus de Chrome rend TOUJOURS du 48 kHz (960
+   échantillons par paquet de 20 ms), quel que soit le `sampleRate` demandé. L'ancien `lireAudio` posait ces 960
+   échantillons comme s'ils étaient à 16 kHz : chaque paquet de 20 ms devenait 60 ms écrasées par le suivant → un son
+   au niveau normal mais inintelligible, que Deepgram rendait vide. On ré-échantillonne désormais selon `ad.sampleRate`.
    ============================================================ */
 
 export const SR = 16000;
@@ -22,6 +30,16 @@ const BLOC = 1600; // 100 ms
 const MORCEAU_S = 10;
 export const CONSERVATION_JOURS = 30;
 const BASE = 'medrevise-audio';
+/* (11/12) audio des 6 sessions de décembre à garder pour le diagnostic des arrêts silencieux et le banc (demande de
+   Yoann) : protégé dès le premier lancement de cette version, avant toute purge. */
+export const SESSIONS_PROTEGEES_INITIALES = {
+  tsmxeebdxmv50f: 'Arrêt silencieux (Biochimie 2 2, 08/12)',
+  tsmxep2iq49vvl: 'Arrêt silencieux (Les tissus cartilagineux, 08/12)',
+  tsmxg4coilk8dc: 'Arrêt silencieux (TD bio, 09/12)',
+  tsmxeio7zwvohy: 'Extrait du banc (3 4 Muscles du pied, 08/12)',
+  tsmxfzip7i1vdl: 'Extrait du banc (Biochimie 2 3, 09/12)',
+  tsmxerj0iv82tj: 'Extrait du banc (Les tissus osseux, 08/12)',
+};
 
 /* ---------------- IndexedDB minimal ---------------- */
 let dbP = null;
@@ -29,13 +47,17 @@ function db() {
   if (dbP) return dbP;
   dbP = new Promise((ok, ko) => {
     if (typeof indexedDB === 'undefined') { ko(new Error('IndexedDB indisponible')); return; }
-    const r = indexedDB.open(BASE, 1);
+    const r = indexedDB.open(BASE, 2);
     r.onupgradeneeded = () => {
       const d = r.result;
-      const m = d.createObjectStore('morceaux', { keyPath: 'id' });
-      m.createIndex('session_t0', ['sessionId', 't0']);
-      m.createIndex('cree', 'creeLe');
-      d.createObjectStore('sessions', { keyPath: 'sessionId' });
+      if (!d.objectStoreNames.contains('morceaux')) {
+        const m = d.createObjectStore('morceaux', { keyPath: 'id' });
+        m.createIndex('session_t0', ['sessionId', 't0']);
+        m.createIndex('cree', 'creeLe');
+      }
+      if (!d.objectStoreNames.contains('sessions')) d.createObjectStore('sessions', { keyPath: 'sessionId' });
+      // (11/12, v2) journal de la chaîne par session (journalSession.js), compressé
+      if (!d.objectStoreNames.contains('journaux')) d.createObjectStore('journaux', { keyPath: 'id' }).createIndex('session', 'sessionId');
     };
     r.onsuccess = () => { const d = r.result; d.onversionchange = () => { d.close(); dbP = null; }; ok(d); };
     r.onerror = () => { dbP = null; ko(r.error || new Error('ouverture de la base audio impossible')); };
@@ -43,6 +65,7 @@ function db() {
   });
   return dbP;
 }
+export const baseAudio = () => db();
 const req = (r) => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
 const fin = (tx) => new Promise((ok, ko) => { tx.oncomplete = () => ok(); tx.onerror = () => ko(tx.error); tx.onabort = () => ko(tx.error || new Error('transaction annulée')); });
 
@@ -105,7 +128,7 @@ export async function ouvrirEnregistrement(sessionId, { onEtat = null, onJournal
         etat.octets += m.octets; etat.secondes += m.t1 - m.t0;
         const ss = tx.objectStore('sessions');
         const ancien = await req(ss.get(sessionId));
-        ss.put({ sessionId, codec, octets: etat.octets, secondes: Math.round(etat.secondes * 10) / 10, creeLe: (ancien && ancien.creeLe) || now, majLe: now });
+        ss.put({ ...(ancien || {}), sessionId, codec, octets: etat.octets, secondes: Math.round(etat.secondes * 10) / 10, creeLe: (ancien && ancien.creeLe) || now, majLe: now });
         await fin(tx);
         etat.echec = null;
         signaler();
@@ -174,6 +197,39 @@ export async function ouvrirEnregistrement(sessionId, { onEtat = null, onJournal
   };
 }
 
+/** (11/12) Ramène un bloc décodé à 16 kHz. Le décodeur Opus de Chrome rend du 48 kHz quel que soit le `sampleRate`
+ *  demandé : moyenne des échantillons de chaque intervalle (passe-bas grossier, le même que la capture, audio.js). */
+export function reechantillonner(f, sr) {
+  if (!sr || sr === SR) return f;
+  const r = sr / SR, n = Math.floor(f.length / r + 1e-6), o = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * r + 1e-6), b = Math.min(f.length, Math.max(a + 1, Math.floor((i + 1) * r + 1e-6)));
+    let x = 0; for (let k = a; k < b; k++) x += f[k];
+    o[i] = x / (b - a);
+  }
+  return o;
+}
+
+/** (11/12) Décode UN morceau seul (nouveau décodeur) : { secondes, rmsDb, sampleRateDecodeur } — preuve qu'un morceau est
+ *  lisible indépendamment des autres (banc, diagnostic). */
+export async function verifierMorceau(m) {
+  if (m.codec !== 'opus') { const u = new Uint8Array(m.data); let sq = 0; for (let i = 0; i < u.length; i++) { const v = depuisMulaw(u[i]) / 32768; sq += v * v; } return { secondes: u.length / SR, rmsDb: 10 * Math.log10(sq / Math.max(1, u.length) + 1e-12), sampleRateDecodeur: SR }; }
+  let n = 0, sq = 0, srDec = null;
+  await new Promise((ok, ko) => {
+    const dec = new AudioDecoder({ output: (ad) => { try { srDec = ad.sampleRate; const f = reechantillonner((() => { const x = new Float32Array(ad.numberOfFrames); ad.copyTo(x, { planeIndex: 0, format: 'f32-planar' }); return x; })(), ad.sampleRate); n += f.length; for (let i = 0; i < f.length; i++) sq += f[i] * f[i]; } finally { ad.close(); } }, error: ko });
+    dec.configure({ codec: 'opus', sampleRate: SR, numberOfChannels: 1 });
+    for (const p of m.paquets) dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ts, duration: p.du, data: p.d }));
+    dec.flush().then(() => { dec.close(); ok(); }, ko);
+  });
+  return { secondes: n / SR, rmsDb: 10 * Math.log10(sq / Math.max(1, n) + 1e-12), sampleRateDecodeur: srDec };
+}
+
+/** (11/12) les morceaux d'une session (banc, diagnostic) */
+export async function morceauxDeSession(sessionId) {
+  const d = await db();
+  return req(d.transaction('morceaux').objectStore('morceaux').index('session_t0').getAll(IDBKeyRange.bound([sessionId, -Infinity], [sessionId, Infinity])));
+}
+
 /**
  * Relit l'audio de [a, b) (instants de cours, s) d'une session en blocs PCM16 de 100 ms contigus { t0, pcm }.
  * Les instants non enregistrés sont rendus en silence (la contiguïté compte : Deepgram date ses mots par rapport au
@@ -192,7 +248,7 @@ export async function lireAudio(sessionId, a, b) {
   if (opus.length) {
     await new Promise((ok, ko) => {
       const dec = new AudioDecoder({
-        output: (ad) => { try { const f = new Float32Array(ad.numberOfFrames); ad.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); poser(ad.timestamp / 1e6, f); } finally { ad.close(); } },
+        output: (ad) => { try { const f = new Float32Array(ad.numberOfFrames); ad.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); poser(ad.timestamp / 1e6, reechantillonner(f, ad.sampleRate)); } finally { ad.close(); } },
         error: ko,
       });
       dec.configure({ codec: 'opus', sampleRate: SR, numberOfChannels: 1 });
@@ -240,20 +296,78 @@ export async function sessionsAvecAudio() {
   } catch (e) { return new Set(); }
 }
 
-/** Suppression automatique de l'AUDIO de plus de 30 jours (jamais le texte). @returns nombre de morceaux supprimés */
+/* ---------------- protection (11/12) ---------------- */
+let initialesPosees = null;
+/** pose une fois les protections initiales (SESSIONS_PROTEGEES_INITIALES) — avant toute purge */
+async function poserProtectionsInitiales() {
+  if (!initialesPosees) {
+    initialesPosees = (async () => {
+      for (const [id, raison] of Object.entries(SESSIONS_PROTEGEES_INITIALES)) {
+        try {
+          const d = await db();
+          const tx = d.transaction('sessions', 'readwrite'); const ss = tx.objectStore('sessions');
+          const s = await req(ss.get(id));
+          if (s && !s.protege && !s.protectionRetireeA) ss.put({ ...s, protege: true, protegeRaison: raison, protegeLe: Date.now() });
+          await fin(tx);
+        } catch (e) { /* base indisponible : réessayé au prochain appel */ initialesPosees = null; }
+      }
+    })();
+  }
+  return initialesPosees;
+}
+
+/** Protège (ou non) l'audio d'une session : jamais purgé automatiquement tant qu'il est protégé.
+ *  `manuel` : choix fait dans les Réglages (une protection automatique ne revient pas sur un retrait manuel). */
+export async function protegerAudio(sessionId, protege = true, raison = null, { manuel = false } = {}) {
+  if (!sessionId) return false;
+  try {
+    const d = await db();
+    const tx = d.transaction('sessions', 'readwrite'); const ss = tx.objectStore('sessions');
+    const s = await req(ss.get(sessionId));
+    if (!s && !protege) { await fin(tx); return false; }
+    if (s && !manuel && protege && s.protectionRetireeA) { await fin(tx); return false; } // retiré à la main : on respecte
+    if (s && !!s.protege === !!protege && !manuel) { await fin(tx); return true; }
+    const base = s || { sessionId, octets: 0, secondes: 0, creeLe: Date.now(), majLe: Date.now() };
+    ss.put(protege
+      ? { ...base, protege: true, protegeRaison: raison || base.protegeRaison || 'Protégé', protegeLe: Date.now(), protectionRetireeA: null }
+      : { ...base, protege: false, protegeRaison: null, protectionRetireeA: manuel ? Date.now() : base.protectionRetireeA || null });
+    await fin(tx);
+    return true;
+  } catch (e) { return false; }
+}
+/** Map sessionId → raison, des sessions dont l'audio est protégé */
+export async function sessionsProtegees() {
+  await poserProtectionsInitiales();
+  try {
+    const d = await db();
+    const l = await req(d.transaction('sessions').objectStore('sessions').getAll());
+    return new Map(l.filter((s) => s.protege).map((s) => [s.sessionId, s.protegeRaison || 'Protégé']));
+  } catch (e) { return new Map(); }
+}
+
+/** Suppression automatique de l'AUDIO de plus de 30 jours (jamais le texte), SAUF les sessions protégées.
+ *  @returns nombre de morceaux supprimés */
 export async function purgerAudio(jours = CONSERVATION_JOURS) {
   const limite = Date.now() - jours * 86400000;
+  const proteges = await sessionsProtegees();
   const d = await db();
-  const tx = d.transaction(['morceaux', 'sessions'], 'readwrite');
+  const tx = d.transaction(['morceaux', 'sessions', 'journaux'], 'readwrite');
   let n = 0;
   await new Promise((ok, ko) => {
     const c = tx.objectStore('morceaux').index('cree').openCursor(IDBKeyRange.upperBound(limite));
-    c.onsuccess = () => { const cur = c.result; if (!cur) { ok(); return; } cur.delete(); n++; cur.continue(); };
+    c.onsuccess = () => { const cur = c.result; if (!cur) { ok(); return; } if (!proteges.has(cur.value.sessionId)) { cur.delete(); n++; } cur.continue(); };
     c.onerror = () => ko(c.error);
   });
   const ss = tx.objectStore('sessions');
   const toutes = await req(ss.getAll());
-  for (const s of toutes) if ((s.majLe || s.creeLe || 0) < limite) ss.delete(s.sessionId);
+  const supprimees = new Set();
+  for (const s of toutes) if ((s.majLe || s.creeLe || 0) < limite && !s.protege) { ss.delete(s.sessionId); supprimees.add(s.sessionId); }
+  // le journal de la chaîne suit l'audio de sa session
+  await new Promise((ok, ko) => {
+    const c = tx.objectStore('journaux').openCursor();
+    c.onsuccess = () => { const cur = c.result; if (!cur) { ok(); return; } const j = cur.value; if (supprimees.has(j.sessionId) || ((j.creeLe || 0) < limite && !proteges.has(j.sessionId))) cur.delete(); cur.continue(); };
+    c.onerror = () => ko(c.error);
+  });
   await fin(tx);
   return n;
 }
@@ -263,6 +377,7 @@ export async function espaceAudio() {
   const d = await db();
   const l = await req(d.transaction('sessions').objectStore('sessions').getAll());
   return {
+    liste: l.map((x) => ({ sessionId: x.sessionId, octets: x.octets || 0, secondes: x.secondes || 0, creeLe: x.creeLe || null, protege: !!x.protege, raison: x.protegeRaison || null })),
     octets: l.reduce((s, x) => s + (x.octets || 0), 0),
     secondes: l.reduce((s, x) => s + (x.secondes || 0), 0),
     sessions: l.length,

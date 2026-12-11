@@ -10,6 +10,23 @@ export const QUEUE_MIN_S = 90; // fin de session / avant une reprise : au-delà,
 const MIN_S = 2;
 
 const estFinal = (s) => s && s.status === 'final' && s.text;
+/* (11/12, docs/compte-rendu-arrets-silencieux.md) DÉCODAGE CORRIGÉ. Avant cette date, la relecture de l'audio local
+   rendait un son brouillé (décodeur Opus à 48 kHz lu comme du 16 kHz) : toutes les retranscriptions répondaient
+   « aucune parole détectée ». Ces marques-là (sans `decodage`) ne valent rien : le passage est de nouveau proposé.
+   Une retranscription faite avec le décodage corrigé porte `decodage: 2`. */
+export const DECODAGE = 2;
+export const estMarqueVideAncienne = (g) => !!g && g.status === 'gap' && g.retranscrit && !g.decodage && /aucune parole/i.test(g.text || '');
+/** (11/12) confiance d'un segment à partir des mots Deepgram : { confiance: { moy, min }, motsFaibles: [{ m, c }] } (< 0,65) */
+export const SEUIL_MOT_FAIBLE = 0.65;
+export function confianceDesMots(mots) {
+  const l = (mots || []).filter((w) => Number.isFinite(w && w.confidence));
+  if (!l.length) return {};
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  return {
+    confiance: { moy: r3(l.reduce((s, w) => s + w.confidence, 0) / l.length), min: r3(Math.min(...l.map((w) => w.confidence))) },
+    motsFaibles: l.filter((w) => w.confidence < SEUIL_MOT_FAIBLE).map((w) => ({ m: w.punctuated_word || w.word, c: r3(w.confidence) })),
+  };
+}
 const r2 = (x) => Math.round(x * 100) / 100;
 
 function fusionnerPlages(l) {
@@ -47,7 +64,8 @@ export function trousARetranscrire(session, plages) {
   const debutApres = (t) => finals.reduce((m, s) => (s.t0 >= t - 1e-6 ? Math.min(m, s.t0) : m), Infinity);
   const cands = [];
   for (const g of segs) {
-    if (g.status === 'gap' && !g.reprise && !g.retranscrit) {
+    if (estMarqueVideAncienne(g)) cands.push({ t0: g.t0, t1: g.t1 });
+    else if (g.status === 'gap' && !g.reprise && !g.retranscrit) {
       const a = Math.max(finAvant(g.t0), repriseAvant(g.t0));
       cands.push({ t0: a, t1: Math.max(g.t1, a) });
     } else if (g.status === 'uncertain') cands.push({ t0: g.t0, t1: g.t1 });
@@ -61,7 +79,8 @@ export function trousARetranscrire(session, plages) {
   if (finAudio - dernier > QUEUE_MIN_S) cands.push({ t0: dernier, t1: finAudio });
   // un passage s'arrête au premier texte validé qui le suit (jamais retranscrire par-dessus du texte)
   const bornes = cands.map((c) => ({ t0: c.t0, t1: Math.min(c.t1 > c.t0 ? c.t1 : c.t0, Math.max(c.t0, debutApres(c.t0 + 0.05))) }));
-  const deja = (session.retranscrit || []).filter((x) => Array.isArray(x) && x.length === 2).map(([t0, t1]) => ({ t0, t1 }));
+  const anciennes = segs.filter(estMarqueVideAncienne).map((g) => ({ t0: g.t0, t1: g.t1 }));
+  const deja = soustraire((session.retranscrit || []).filter((x) => Array.isArray(x) && x.length === 2).map(([t0, t1]) => ({ t0, t1 })), anciennes);
   return soustraire(intersecter(fusionnerPlages(bornes), plages), deja).filter((x) => x.t1 - x.t0 >= MIN_S).map((x) => ({ t0: r2(x.t0), t1: r2(x.t1) }));
 }
 
@@ -86,19 +105,26 @@ export function segmentsDuResultat(msg, decalage, { diarize = false } = {}) {
   if (diarize && mots.length && mots.some((w) => w.speaker != null)) {
     const groupes = [];
     for (const w of mots) { const g = groupes[groupes.length - 1]; if (g && g.speaker === (w.speaker ?? null)) g.mots.push(w); else groupes.push({ speaker: w.speaker ?? null, mots: [w] }); }
-    return groupes.map((g) => ({ t0: r2(decalage + g.mots[0].start), t1: r2(decalage + g.mots[g.mots.length - 1].end), text: g.mots.map((w) => w.punctuated_word || w.word).join(' '), speaker: g.speaker }));
+    return groupes.map((g) => ({ t0: r2(decalage + g.mots[0].start), t1: r2(decalage + g.mots[g.mots.length - 1].end), text: g.mots.map((w) => w.punctuated_word || w.word).join(' '), speaker: g.speaker, ...confianceDesMots(g.mots) }));
   }
-  return [{ t0: r2(mots.length ? decalage + mots[0].start : t0), t1: r2(t1), text: texte }];
+  return [{ t0: r2(mots.length ? decalage + mots[0].start : t0), t1: r2(t1), text: texte, ...confianceDesMots(mots) }];
 }
 
-/** Range le texte retranscrit d'un passage dans la session. Pur. */
-export function fusionner(session, trou, nouveaux) {
+/** Range le texte retranscrit d'un passage dans la session. Pur. `pageDe(t)` : page d'une ligne (défaut : pagePourTemps ;
+ *  le direct passe la sienne, qui connaît les pages du lecteur pas encore rangées dans la session). */
+export function fusionner(session, trou, nouveaux, { pageDe = null } = {}) {
   const dedans = (s) => s.t0 >= trou.t0 - 0.05 && s.t1 <= trou.t1 + 0.05;
   /* le passage peut n'être qu'un MORCEAU d'un long trou (retranscription par morceaux de 5 min) : un trou marqué qui
      déborde est rogné à ce qui reste hors du morceau (repris au morceau suivant) ; un texte incertain est remplacé si
      son milieu tombe dans le morceau */
   const gardes = [];
   for (const s of session.segments || []) {
+    // (11/12) marque « aucune parole » de l'ancien décodage brouillé : remplacée par le résultat du décodage corrigé
+    if (estMarqueVideAncienne(s) && s.t1 > trou.t0 + 0.05 && s.t0 < trou.t1 - 0.05) {
+      if (s.t0 < trou.t0 - 0.05) gardes.push({ ...s, t1: trou.t0 });
+      if (s.t1 > trou.t1 + 0.05) gardes.push({ ...s, id: s.t0 < trou.t0 - 0.05 ? nouvelIdSegment() : s.id, t0: trou.t1 });
+      continue;
+    }
     if (s.status === 'uncertain' && (dedans(s) || ((s.t0 + s.t1) / 2 >= trou.t0 && (s.t0 + s.t1) / 2 < trou.t1))) continue;
     if (s.status === 'gap' && !s.reprise && !s.retranscrit && s.t1 > trou.t0 && s.t0 < trou.t1) {
       if (s.t0 < trou.t0 - 0.05) gardes.push({ ...s, t1: trou.t0 });
@@ -107,8 +133,9 @@ export function fusionner(session, trou, nouveaux) {
     }
     gardes.push(s);
   }
-  const ajout = nouveaux.map((n) => ({ id: nouvelIdSegment(), ...n, status: 'final', retranscrit: true, ...pagePourTemps(session, n.t0) }));
-  if (!ajout.length) ajout.push({ id: nouvelIdSegment(), t0: trou.t0, t1: trou.t1, text: 'Passage retranscrit : aucune parole détectée', status: 'gap', retranscrit: true });
+  const page = pageDe || ((t) => pagePourTemps(session, t));
+  const ajout = nouveaux.map((n) => ({ id: nouvelIdSegment(), ...n, status: 'final', retranscrit: true, decodage: DECODAGE, ...page(n.t0) }));
+  if (!ajout.length) ajout.push({ id: nouvelIdSegment(), t0: trou.t0, t1: trou.t1, text: 'Passage retranscrit : aucune parole détectée', status: 'gap', retranscrit: true, decodage: DECODAGE });
   const segments = [...gardes, ...ajout].map((s, i) => [s, i]).sort((a, b) => (a[0].t0 - b[0].t0) || (a[1] - b[1])).map(([s]) => s);
   return { ...session, segments, retranscrit: [...(session.retranscrit || []), [trou.t0, trou.t1]] };
 }

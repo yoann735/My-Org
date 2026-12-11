@@ -17,8 +17,10 @@
    ============================================================ */
 import { PARAMS_DEEPGRAM, obtenirJeton } from './engine.js';
 import { parametresKeyterms } from './keyterms.js';
-import { lireAudio, plagesAudio } from './audioLocal.js';
+import { lireAudio, plagesAudio, protegerAudio } from './audioLocal.js';
 import { lireSession, ecrireSession, viderEcritures } from './sessions.js';
+import { putBackup, lireDocument } from '../lib/storage.js';
+import { garderVersion } from '../lib/historiqueDoc.js';
 import { pousser } from './synchro.js';
 import { trousARetranscrire, fusionner, segmentsDuResultat, decouper } from './passagesNonTranscrits.js';
 
@@ -39,7 +41,7 @@ const ESSAIS = 3; // un morceau coupé est relancé automatiquement
 export class RetranscriptionAnnulee extends Error { constructor() { super('Retranscription annulée'); this.name = 'RetranscriptionAnnulee'; } }
 
 /** Horloge non ralentie en arrière-plan : un Worker envoie un tic toutes les 100 ms (repli : setInterval). */
-function creerHorloge() {
+export function creerHorloge() {
   const attentes = new Set(), surTic = new Set();
   const tic = () => {
     const n = Date.now();
@@ -61,7 +63,7 @@ function creerHorloge() {
 }
 
 /** Envoie l'audio local d'UN morceau à Deepgram, au rythme de son traitement ; rend les segments (sans page). */
-async function transcrirePassage(session, trou, { onCouvert, signal, horloge }) {
+export async function transcrirePassage(session, trou, { onCouvert = null, signal = null, horloge }) {
   const jeton = await obtenirJeton();
   if (!jeton.ok) throw new Error(jeton.message || 'Jeton Deepgram indisponible.');
   const url = (jeton.listen_url || 'wss://api.deepgram.com/v1/listen') + '?' + PARAMS_DEEPGRAM
@@ -155,11 +157,20 @@ export async function retranscrireSession(sessionId, { onProgres = null, signal 
   const couverts = morceaux.map(() => 0);
   const signaler = () => onProgres && onProgres({ fait: couverts.reduce((s, x) => s + x, 0), total });
   signaler();
+  if (morceaux.length) protegerAudio(sessionId, true, 'Passage non transcrit (retranscription)').catch(() => {});
   const horloge = creerHorloge();
-  let rangement = Promise.resolve(), suivant = 0, premiereErreur = null;
+  let rangement = Promise.resolve(), suivant = 0, premiereErreur = null, sauvegardee = false;
   // rangement un par un (les morceaux finissent dans le désordre) : chaque morceau réussi est enregistré aussitôt
   const ranger = (m, nouveaux) => (rangement = rangement.then(async () => {
-    const s = fusionner((await lireSession(sessionId)) || session0, m, nouveaux);
+    const avant = (await lireSession(sessionId)) || session0;
+    if (!sauvegardee) {
+      /* (11/12) AVANT la première écriture : copie de la session (putBackup) et version « Avant « Retranscrire » » dans
+         l'Historique du document (restaurable), comme « Relier aux diapos automatiquement » */
+      sauvegardee = true;
+      await putBackup(`pre-retranscription-${sessionId}-${Date.now()}`, avant);
+      try { await garderVersion(avant.courseId, 'Avant « Retranscrire les passages non transcrits »', { force: true, contenu: { ...(await lireDocument(avant.courseId)), transcript: avant } }); } catch (e) { /* document absent : la copie putBackup suffit */ }
+    }
+    const s = fusionner(avant, m, nouveaux);
     await ecrireSession(s);
     await viderEcritures();
     pousser(s.id).catch(() => {});

@@ -19,9 +19,13 @@
 const MAX = 30000;
 export const journalChaine = [];
 /** Note un événement : `k` (genre), puis des champs simples. Jamais de jeton. */
+let ecouteurJournal = null; // (11/12) journal gardé par session (journalSession.js), posé par le moteur
+export function definirEcouteurJournal(fn) { ecouteurJournal = fn; }
 export function noterChaine(k, champs = {}) {
-  journalChaine.push({ t: Date.now(), k, ...champs });
+  const e = { t: Date.now(), k, ...champs };
+  journalChaine.push(e);
   if (journalChaine.length > MAX) journalChaine.splice(0, journalChaine.length - MAX);
+  if (ecouteurJournal) { try { ecouteurJournal(e); } catch (x) { /* journal seulement */ } }
 }
 export function viderJournalChaine() { journalChaine.length = 0; }
 
@@ -37,6 +41,7 @@ export const SEUILS = {
   attenteOrangeS: 3, // plus de 3 s d'audio coincées dans le socket → orange
   muetServiceMs: 10000, // de l'audio part, rien ne revient depuis 10 s → service rouge
   erreurRecenteMs: 2 * 60000, // une erreur / fermeture inattendue reste signalée 2 min
+  silencieuxRougeMs: 2 * 60000, // (11/12) garde-fou « voix sans mots » : Service reste rouge 2 min après l'incident
   qualiteFenetreMs: 30000, // confiance moyenne des 30 dernières secondes
   qualiteMotsMin: 8, // en dessous : pas assez de parole pour juger (gris)
   qualiteOk: 0.8, // ≥ 0,80 vert
@@ -117,7 +122,9 @@ export function calculerPastilles(m, now = Date.now()) {
   /* SERVICE (Deepgram) */
   const err = m.service.derniereErreur;
   const errRecente = err && now - err.t < SEUILS.erreurRecenteMs;
+  const sil = m.service.silencieux;
   if (m.service.fatal) out.service = P('rouge', m.service.fatal);
+  else if (sil && now - sil.t < SEUILS.silencieuxRougeMs) out.service = P('rouge', `${sil.raison} (il y a ${duree(now - sil.t)}).`);
   else if ((m.service.jetonEchecs || 0) >= 2) out.service = P('rouge', `Jeton refusé (${m.service.jetonEchecs} échecs de suite)${m.service.jetonMessage ? ' : ' + m.service.jetonMessage.replace(/[.\s]+$/, '') : ''}.`);
   else if (m.ws.etat !== 'open') out.service = errRecente ? P('orange', `${err.texte} (il y a ${duree(now - err.t)}).`) : P('gris', 'Inconnu tant que la connexion est coupée.');
   else if (m.phase === 'live' && !perdue && now - (m.dernierAudioEnvoye || 0) < 2000 && now - Math.max(m.dernierMessage || 0, m.ws.depuis || 0) >= SEUILS.muetServiceMs) {

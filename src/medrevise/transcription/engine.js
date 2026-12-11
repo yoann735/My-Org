@@ -34,16 +34,19 @@
 import { demarrerCapture, SAMPLE_RATE, listerMicros } from './audio.js';
 import { parametresKeyterms, termesEnvoyables } from './keyterms.js';
 import {
-  nouvelleSession, nouvelIdSegment, nouvelIdNote, ecrireSession, viderEcritures, ecrireMotsClesSession, marqueReprise,
+  nouvelleSession, nouvelIdSegment, nouvelIdNote, ecrireSession, viderEcritures, ecrireMotsClesSession, marqueReprise, lireSession,
 } from './sessions.js';
 import { marquerVivante, pousserMaintenant } from './synchro.js';
 import { tarifEffectif, noterDebutSession, finSessionCredits, facteurDiarisation } from './credits.js';
 import { demarrerSuivi, arreterSuivi, activerSuivi, lireSuivi, mesures as mesuresSuivi, journalSuivi, couperImagesPourBanc } from './diapos/suivi.js';
 import { pageAuTemps } from './diapos/moteur.js';
-import { noterChaine, journalChaine, calculerPastilles } from './chaine.js';
+import { noterChaine, journalChaine, calculerPastilles, definirEcouteurJournal } from './chaine.js';
+import { ouvrirJournal, noterJournal, viderJournal, fermerJournal, etatJournal, PART_MS } from './journalSession.js';
+import { transcrirePassage, creerHorloge } from './retranscription.js';
+import { fusionner, decouper, confianceDesMots } from './passagesNonTranscrits.js';
 import { demarrerPouls, arreterPouls } from './pouls.js';
 import { creerHistoriquePages } from './historiquePages.js';
-import { ouvrirEnregistrement, lireAudio, purgerAudio } from './audioLocal.js';
+import { ouvrirEnregistrement, lireAudio, purgerAudio, protegerAudio } from './audioLocal.js';
 
 const DUREE_BLOC = 0.1; // s
 const TAMPON_MAX_S = 120;
@@ -61,6 +64,19 @@ const SEUIL_SON = 0.006; // RMS sous lequel on considère « pas de son »
 const MUET_RESEAU_MS = 15000; // aucun message de Deepgram alors qu'on envoie → connexion morte
 const ENGORGEMENT_OCTETS = SAMPLE_RATE * 2 * 6; // 6 s d'audio coincées dans le socket…
 const ENGORGEMENT_MS = 5000; // …et qui ne diminuent pas en 5 s → connexion morte
+/* (11/12, docs/compte-rendu-arrets-silencieux.md) ARRÊTS SILENCIEUX — la cause : après une reconnexion, TOUT l'audio
+   non validé partait d'un coup sur la connexion neuve. Deepgram ne traite le direct qu'à ≈ 1,2 × le temps réel (mesuré) :
+   le premier mot revient ≈ 5 s après l'ouverture, et sur un Wi-Fi d'amphi l'envoi reste coincé dans le socket ; le chien
+   de garde « tampon bloqué » (relevé initial à 0) coupait alors la connexion au bout de 5 s, AVANT le premier mot ; la
+   suivante renvoyait un arriéré encore plus gros… en boucle (cycles de ≈ 7 s visibles dans les morceaux d'audio). Passé
+   2 min, l'arriéré était relu depuis l'audio local, décodé à la mauvaise fréquence (audioLocal.js) : inintelligible.
+   Désormais : la connexion neuve ne reçoit que les dernières secondes ; un arriéré de plus de 10 s est RATTRAPÉ À PART
+   depuis l'audio local (connexion dédiée, au rythme de Deepgram) et rangé à sa place. Et un garde-fou : de la voix pendant
+   20 s sans aucun mot de Deepgram → Service rouge, flux relancé, passage rattrapé, incident au journal. */
+const REJEU_MAX_S = 10; // arriéré rejoué tel quel sur la connexion neuve ; au-delà → rattrapage à part
+const REJEU_DIRECT_S = 3; // la connexion neuve reprend 3 s avant « maintenant » (mots coupés à la frontière)
+const SEUIL_PAROLE = 0.02; // RMS d'un bloc de voix (≈ −34 dBFS ; bruit d'amphi mesuré ≈ −45 dBFS, voix ≈ −20)
+const GARDE_FOU_S = 20; // secondes de voix sans aucun mot de Deepgram avant le garde-fou
 
 export const PARAMS_DEEPGRAM = 'model=nova-3&language=fr&interim_results=true&smart_format=true&punctuate=true'
   + '&utterance_end_ms=1500&vad_events=true&encoding=linear16&sample_rate=16000&channels=1';
@@ -125,6 +141,11 @@ let captureMuetteNotee = false;
 let reprisesMicro = null; // minuterie des essais de reprise du micro (débranché)
 let microDemande = null; // { deviceId } de la source micro en service (reprise automatique)
 let libelleDefaut = null; // libellé de l'entrée « par défaut » au démarrage (changement de micro détecté)
+/* (11/12) garde-fou des arrêts silencieux */
+let voixSansMot = 0; // secondes de voix envoyées depuis le dernier mot reçu de Deepgram
+let dernierMotA = 0;
+let dernierViderJournal = 0;
+let octetsDernierBloc = 0;
 
 /* ---------------- état de la chaîne (6 pastilles, chaine.js) ---------------- */
 const MC0 = () => ({
@@ -134,9 +155,11 @@ const MC0 = () => ({
   service: { derniereErreur: null, jetonEchecs: 0, jetonMessage: null, fatal: null },
   confiances: [], sauvegarde: { dernierOk: 0, enAttenteDepuis: 0, dernierEchec: null }, audio: { octets: 0, secondes: 0, echec: null, codec: null },
   rejeu: { enCours: false, secondes: 0 },
+  garde: { voixSansMot: 0, incidents: 0, dernier: null }, // (11/12) garde-fou « voix sans mots »
+  rattrapage: { enCours: 0, secondes: 0, faits: 0, echecs: 0 }, // (11/12) arriérés rattrapés à part
 });
 const mc = MC0();
-export const mesuresChaine = () => ({ ...mc, phase: etat.phase });
+export const mesuresChaine = () => ({ ...mc, phase: etat.phase, garde: { ...mc.garde, voixSansMot: +voixSansMot.toFixed(1) }, journal: etatJournal() });
 let chaine = { pastilles: calculerPastilles({ ...MC0(), phase: 'idle' }), t: 0 };
 const abonnesChaine = new Set();
 export function abonnerChaine(fn) { abonnesChaine.add(fn); return () => abonnesChaine.delete(fn); }
@@ -255,12 +278,14 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
   /* Jeton demandé AVANT d'ouvrir le micro : une clé absente/invalide ou des crédits
      épuisés s'affichent dans la feuille de démarrage, sans rien lancer. Un simple
      échec réseau, lui, n'empêche pas de démarrer (l'audio attend dans le tampon). */
+  ouvrirJournal(session.id); definirEcouteurJournal(noterJournal); // (11/12) journal gardé par session
   noterChaine('session-demarrage', { source, reprise: !!reprendre, id: session.id });
   const premier = await obtenirJeton();
   noter('jeton initial ' + (premier.ok ? 'ok' : 'échec ' + (premier.code || '')));
   if (!premier.ok && (!premier.reseau || premier.code === 'no_api')) {
     publier({ phase: 'error', conn: 'closed', erreur: premier.message });
     marquerVivante(null);
+    finJournal();
     return false;
   }
   jetonPret = premier.ok ? premier : null;
@@ -272,6 +297,7 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
   } catch (e) {
     publier({ phase: 'error', conn: 'closed', erreur: (e && e.message) || 'Capture audio impossible.' });
     marquerVivante(null);
+    finJournal();
     return false;
   }
   /* (21/10) une session TERMINÉE qui repart (micro ouvert : la reprise a bien lieu) : elle est écrite « en cours »
@@ -283,6 +309,7 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
     marquerVivante(session.id);
   }
   dernierSon = Date.now();
+  voixSansMot = 0; dernierMotA = Date.now(); dernierViderJournal = Date.now();
   /* (03/12) état de la chaîne, pouls (Worker), audio local de la session, libellé de l'entrée par défaut */
   Object.assign(mc, MC0(), { debut: Date.now(), dernierSon: Date.now(), dernierBloc: Date.now(), enLigne: typeof navigator === 'undefined' || navigator.onLine !== false });
   mc.capture = { etat: 'ok', libelle: capture.libelle, raison: null, relanceeA: 0, raisonRelance: null };
@@ -522,6 +549,10 @@ function tic(now) {
       if (muet > CAPTURE_MUETTE_MS && !captureMuetteNotee) { captureMuetteNotee = true; noterChaine('capture-muette', { ms: muet, contexte: capture.etatContexte() }); capture.relancerContexte(); }
       if (muet > CAPTURE_RELANCE_MS) relancerCapture(`aucun son capté depuis ${Math.round(muet / 1000)} s`);
     }
+    /* (11/12) GARDE-FOU : de la voix part vers Deepgram depuis 20 s et aucun mot ne revient → jamais d'arrêt silencieux */
+    if (etat.phase === 'live' && sock && sock.readyState === WebSocket.OPEN && ws === sock && !rejeuEnCours && capture && mc.capture.etat === 'ok'
+      && voixSansMot >= GARDE_FOU_S && now - dernierMotA >= GARDE_FOU_S * 1000) gardeFou(now);
+    if (now - dernierViderJournal >= PART_MS) { dernierViderJournal = now; viderJournal(); }
     mc.ws.octetsEnAttente = ws && ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0;
     fermerBilan(now);
     if (now - dernierTicPastilles >= 1000) { dernierTicPastilles = now; publierChaine(now); }
@@ -558,8 +589,10 @@ function traiterBloc(pcm, rms) {
   tampon.push({ t0, pcm });
   if (enregistreur) enregistreur.ajouter(t0, pcm); // audio local : relu pour retranscrire le trou d'une coupure
   pagesLecteur.noter(t0, pageLecteur()); // la page affichée à cet instant (texte rattrapé après une coupure)
+  octetsDernierBloc = pcm.byteLength;
   if (ouvert && !rejeuEnCours) {
     ws.send(pcm);
+    if (rms > SEUIL_PAROLE) voixSansMot += pcm.byteLength / 2 / SAMPLE_RATE; // (11/12) garde-fou : voix envoyée sans mot en retour
     envoyeJusqua = t0 + pcm.byteLength / 2 / SAMPLE_RATE;
     bilan.envoyes++;
     dernierEnvoi = now; dernierEnvoiAudio = now; mc.dernierAudioEnvoye = now;
@@ -658,6 +691,9 @@ async function connecterUneFois() {
     return;
   }
   mc.service.jetonEchecs = 0; mc.service.jetonMessage = null;
+  /* (11/12) même encodage vérifié à chaque connexion : les paramètres annoncés à Deepgram (linear16, 16 kHz, mono) doivent
+     correspondre aux blocs réellement envoyés (100 ms = 3 200 octets) */
+  noterChaine('encodage', { annonce: 'linear16/16000/1', octetsParBloc: octetsDernierBloc || null, conforme: !octetsDernierBloc || octetsDernierBloc === SAMPLE_RATE / 10 * 2 });
   const url = (jeton.listen_url || 'wss://api.deepgram.com/v1/listen') + '?' + PARAMS_DEEPGRAM
     + (etat.session.keyterms.length ? '&' + parametresKeyterms(etat.session.keyterms) : '')
     + (etat.session.diarize ? '&diarize=true' : ''); // intervenants (08/10) : option payante, OFF par défaut
@@ -673,7 +709,7 @@ async function connecterUneFois() {
     ouvert = true;
     tentative = 0;
     dernierMessage = Date.now(); envoisDepuisMessage = 0; mc.dernierMessage = 0;
-    releveTampon = { t: Date.now(), octets: 0 };
+    releveTampon = { t: Date.now(), octets: Infinity }; // (11/12) premier relevé : jamais « bloqué » (c'était 0 : faux positif après un rejeu)
     wsEtat('open');
     if (!persistee) { persistee = true; enregistrer(); }
     publier({ conn: 'open', erreurReseau: null });
@@ -706,6 +742,14 @@ async function connecterUneFois() {
  *  trou ; ses mots arrivent dans l'ordre, avant ceux du direct : le texte se range à sa place. */
 async function rejouer(sock) {
   rejeuEnCours = true;
+  /* (11/12) ARRIÉRÉ BORNÉ : au-delà de 10 s, le passage [couvert, maintenant − 3 s) est rattrapé à part depuis l'audio local
+     (connexion dédiée au rythme de Deepgram) ; la connexion neuve repart presque du direct */
+  const arriere = maintenantCours() - couvertJusqua;
+  if (arriere > REJEU_MAX_S && enregistreur && !mc.audio.echec && etat.session) {
+    const debutDirect = Math.max(couvertJusqua, maintenantCours() - REJEU_DIRECT_S);
+    lancerRattrapage(couvertJusqua, debutDirect, 'arriéré de ' + Math.round(arriere) + ' s à la reconnexion');
+    couvertJusqua = debutDirect;
+  }
   const depuis = couvertJusqua;
   const debutMem = tampon.length ? tampon[0].t0 : maintenantCours();
   let locaux = [];
@@ -788,13 +832,15 @@ function recevoir(data) {
   if (!alt) return;
   const t0 = connOffset + (msg.start || 0);
   const t1 = t0 + (msg.duration || 0);
+  if ((alt.words || []).length) { voixSansMot = 0; dernierMotA = Date.now(); } // (11/12) garde-fou : Deepgram rend des mots
   if (bilan) { if (msg.is_final) { bilan.finals++; const ws2 = alt.words || []; bilan.mots += ws2.length; ws2.forEach((w) => { bilan.confSomme += w.confidence || 0; }); } else bilan.interims++; }
   if (msg.is_final) {
     let texte = (alt.transcript || '').trim();
     let debut = t0;
     const mots = alt.words || [];
+    let gardes = mots;
     if (mots.length) {
-      const gardes = mots.filter((w) => connOffset + (w.end || 0) > couvertJusqua + 0.02);
+      gardes = mots.filter((w) => connOffset + (w.end || 0) > couvertJusqua + 0.02);
       if (gardes.length !== mots.length) texte = gardes.map((w) => w.punctuated_word || w.word).join(' ');
       if (gardes.length) debut = connOffset + gardes[0].start;
     } else if (t1 <= couvertJusqua + 0.02) texte = '';
@@ -824,11 +870,11 @@ function recevoir(data) {
         t0: r2(i === 0 ? debut : connOffset + g.mots[0].start),
         t1: r2(i === groupes.length - 1 ? fin : connOffset + g.mots[g.mots.length - 1].end),
         text: g.mots.map((w) => w.punctuated_word || w.word).join(' '),
-        status: 'final', speaker: g.speaker, ...pageIci,
+        status: 'final', speaker: g.speaker, ...pageIci, ...confianceDesMots(g.mots),
       }));
       majSession((s) => ({ ...s, segments: [...remplaceProvisoires(s.segments), ...nouveaux] }));
     } else if (texte) {
-      majSession((s) => ({ ...s, segments: [...remplaceProvisoires(s.segments), { id: idProvisoire || nouvelIdSegment(), t0: Math.round(debut * 100) / 100, t1: Math.round(fin * 100) / 100, text: texte, status: 'final', ...pageIci }] }));
+      majSession((s) => ({ ...s, segments: [...remplaceProvisoires(s.segments), { id: idProvisoire || nouvelIdSegment(), t0: Math.round(debut * 100) / 100, t1: Math.round(fin * 100) / 100, text: texte, status: 'final', ...pageIci, ...confianceDesMots(gardes) }] }));
     }
     rognerTampon();
     if (msg.from_finalize && finalizeAttendu) finalizeAttendu();
@@ -844,6 +890,85 @@ function recevoir(data) {
   const finMots = mots.length ? connOffset + (mots[mots.length - 1].end || 0) : t1;
   const parle = etat.session && etat.session.diarize && mots.length ? (mots[mots.length - 1].speaker ?? null) : null;
   publier({ interim: { id: (etat.interim && etat.interim.id) || nouvelIdSegment(), text: texte, t0, t1: Math.min(t1, finMots), speaker: parle } });
+}
+
+/* ============================================================
+   (11/12) GARDE-FOU ET RATTRAPAGE À PART — docs/compte-rendu-arrets-silencieux.md
+   ============================================================ */
+function finJournal() { const p = fermerJournal(); definirEcouteurJournal(null); return p.catch(() => {}); }
+
+/** De la voix depuis 20 s, aucun mot de Deepgram : Service rouge, passage rattrapé depuis l'audio local, flux relancé
+ *  (nouvelle connexion, nouveau jeton, encodage vérifié), incident au journal. */
+function gardeFou(now) {
+  const sansMotS = Math.round((now - dernierMotA) / 1000);
+  const voixS = Math.round(voixSansMot);
+  mc.garde.incidents++; mc.garde.dernier = now;
+  mc.service.silencieux = { t: now, raison: `Aucun mot reçu malgré ${voixS} s de voix : flux relancé, passage rattrapé` };
+  noterChaine('garde-fou', { voixS, sansMotS, couvert: +couvertJusqua.toFixed(1), cours: +maintenantCours().toFixed(1), incidents: mc.garde.incidents, ws: ws ? ws.readyState : -1, attente: ws ? ws.bufferedAmount : 0 });
+  voixSansMot = 0; dernierMotA = now;
+  const t1 = maintenantCours();
+  if (etat.session) {
+    lancerRattrapage(couvertJusqua, t1, 'garde-fou (voix sans mots)');
+    protegerAudio(etat.session.id, true, 'Arrêt silencieux détecté (garde-fou)').catch(() => {});
+  }
+  couvertJusqua = Math.max(couvertJusqua, t1);
+  rognerTampon();
+  couper(`garde-fou : ${voixS} s de voix sans aucun mot depuis ${sansMotS} s`);
+  publierChaine(now);
+}
+
+/* Rattrapage d'un passage depuis l'audio local, sur une connexion à part (retranscription.js#transcrirePassage : au rythme
+   de Deepgram, par morceaux de 5 min, 3 essais) ; le texte est rangé à sa place (fusionner). Une file : un passage après
+   l'autre. Continue après « Arrêter » (écrit alors la session enregistrée). Échec : la marque devient « à retranscrire »
+   (onglet À retranscrire de l'Accueil). */
+let fileRattrapage = Promise.resolve();
+const MARQUE_RATTRAPAGE = 'Rattrapage du passage en cours…';
+function lancerRattrapage(t0, t1, raison) {
+  if (!etat.session || !(t1 - t0 > 0.5)) return;
+  const s0 = etat.session;
+  const sess = { id: s0.id, courseId: s0.courseId, keyterms: s0.keyterms || [], diarize: !!s0.diarize };
+  const trou = { t0: Math.round(t0 * 100) / 100, t1: Math.round(t1 * 100) / 100 };
+  majSession((s) => ({ ...s, segments: [...s.segments, { id: nouvelIdSegment(), t0: trou.t0, t1: trou.t1, text: MARQUE_RATTRAPAGE, status: 'gap', rattrapage: true }] }));
+  mc.rattrapage.enCours++; mc.rattrapage.secondes += trou.t1 - trou.t0;
+  noterChaine('rattrapage-debut', { ...trou, raison });
+  protegerAudio(sess.id, true, 'Passage rattrapé (' + raison + ')').catch(() => {});
+  fileRattrapage = fileRattrapage.then(() => executerRattrapage(sess, trou)).catch((e) => noterChaine('rattrapage-erreur', { message: String((e && e.message) || e).slice(0, 160) }));
+}
+async function appliquerASession(id, fn) {
+  if (etat.session && etat.session.id === id) { majSession(fn); return; }
+  await viderEcritures();
+  const s = await lireSession(id);
+  if (!s) return;
+  await ecrireSession(fn(s));
+  await viderEcritures();
+  pousserMaintenant(id).catch(() => {});
+}
+async function executerRattrapage(sess, trou) {
+  const horloge = creerHorloge();
+  let echecs = 0, mots = 0;
+  try {
+    if (enregistreur && etat.session && etat.session.id === sess.id) await enregistreur.vider().catch(() => {});
+    for (const m of decouper(trou)) {
+      let segs = null;
+      for (let essai = 1; essai <= 3 && !segs; essai++) {
+        try { segs = await transcrirePassage(sess, m, { horloge }); } catch (e) {
+          noterChaine('rattrapage-essai-echec', { t0: m.t0, t1: m.t1, essai, message: String((e && e.message) || e).slice(0, 160) });
+          if (essai < 3) await horloge.attendre(3000 * essai);
+        }
+      }
+      if (!segs) { echecs++; continue; }
+      mots += segs.reduce((n, x) => n + String(x.text || '').split(/\s+/).filter(Boolean).length, 0);
+      const direct = () => etat.session && etat.session.id === sess.id;
+      await appliquerASession(sess.id, (s) => fusionner(s, m, segs, { pageDe: direct() ? (t) => champsPage(t) : null }));
+      noterChaine('rattrapage-morceau', { t0: +m.t0.toFixed(1), t1: +m.t1.toFixed(1), segments: segs.length });
+    }
+  } finally { horloge.arreter(); }
+  if (echecs) {
+    await appliquerASession(sess.id, (s) => ({ ...s, segments: s.segments.map((g) => (g.rattrapage && g.status === 'gap' && g.text === MARQUE_RATTRAPAGE && g.t1 > trou.t0 && g.t0 < trou.t1 ? { ...g, text: 'Audio non transcrit — à retranscrire depuis l’audio de cet appareil', rattrapage: false } : g)) }));
+  }
+  mc.rattrapage.enCours = Math.max(0, mc.rattrapage.enCours - 1);
+  if (echecs) mc.rattrapage.echecs++; else mc.rattrapage.faits++;
+  noterChaine('rattrapage-fin', { ...trou, mots, echecs });
 }
 
 /* ---------------- commandes ---------------- */
@@ -915,7 +1040,8 @@ export async function arreter() {
   }
   const id = persistee ? fini.id : null;
   if (enregistreur) { const r = enregistreur; enregistreur = null; await r.fermer().catch(() => {}); }
-  noterChaine('session-arret', { segments: fini.segments.length, duree });
+  noterChaine('session-arret', { segments: fini.segments.length, duree, rattrapagesEnCours: mc.rattrapage.enCours });
+  await finJournal();
   reinitialiser();
   arretEnCours = false;
   marquerVivante(null);
@@ -929,6 +1055,7 @@ export async function arreter() {
 
 function echec(message, { garderSession = true } = {}) {
   noterChaine('echec', { message });
+  finJournal();
   arreterPouls();
   if (enregistreur) { enregistreur.fermer().catch(() => {}); enregistreur = null; }
   mc.service.fatal = mc.service.fatal || message;
@@ -1042,4 +1169,4 @@ if (typeof window !== 'undefined') {
 }
 
 /* accès de test (console, banc CDP) — sans effet sur l'app */
-if (typeof window !== 'undefined') window.__transcription = { lireEtat, lireNiveau, journal, changerSource, lireSuivi, mesuresSuivi, journalSuivi, couperImagesPourBanc, basculerSuiviDiapos, journalChaine, lireChaine, mesuresChaine, reprendreCapture };
+if (typeof window !== 'undefined') window.__transcription = { lireEtat, lireNiveau, journal, changerSource, lireSuivi, mesuresSuivi, journalSuivi, couperImagesPourBanc, basculerSuiviDiapos, journalChaine, lireChaine, mesuresChaine, reprendreCapture, attendreRattrapages: () => fileRattrapage };

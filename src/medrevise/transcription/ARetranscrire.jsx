@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../../shared/Icon.jsx';
 import { dureeLisible } from './exporter.js';
-import { useFileRetranscription, ajouterALaFile, annulerFile, sessionsARetranscrire } from './fileRetranscription.js';
+import { useFileRetranscription, ajouterALaFile, annulerFile, sessionsARetranscrire, reparerRetranscriptionsBrouillees, protegerSessionsAvecTrous } from './fileRetranscription.js';
 
 const dateCourte = (iso) => { try { return new Date(iso).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
 
@@ -87,6 +87,14 @@ export function ARetranscrire({ ctx }) {
 /** pastille en bas à gauche, partout dans l'app, tant que la file tourne */
 export function IndicateurRetranscription() {
   const f = useFileRetranscription();
+  /* (11/12, docs/compte-rendu-arrets-silencieux.md) 8 s après l'ouverture de MedRevise : l'audio des sessions à trou est
+     protégé, puis — une seule fois — les passages « aucune parole » de l'ancien décodage brouillé sont retranscrits */
+  useEffect(() => {
+    const t = setTimeout(() => {
+      protegerSessionsAvecTrous().catch(() => {}).finally(() => reparerRetranscriptionsBrouillees().catch(() => {}));
+    }, 8000);
+    return () => clearTimeout(t);
+  }, []);
   if (!f.enCours) return null;
   const p = f.progres && f.progres.total ? Math.round((f.progres.fait / f.progres.total) * 100) : 0;
   const reste = f.attente.length;
