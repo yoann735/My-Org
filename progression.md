@@ -1,48 +1,49 @@
 <!-- PASSATION:DEBUT -->
 # 🔁 Passation – MyOrg (MedRevise)
-_Clôturée le 2026-12-10 à 18:24_
+_Clôturée le 2026-12-11 à 11:34_
 
 ## 🎯 Objectif
-MyOrg = hub Vite/React (MealWeek + MedRevise), déployé sur Vercel au push sur `main`.
-Session close : transcription (rattrapage hors ligne, retranscription en arrière-plan), puis exports PDF sans annotations.
+Hub Vite/React (MealWeek + MedRevise), Vercel auto-deploy au push sur `main`. Session : import/export d'« annotations complètes » produites par Claude (format `medrevise-annotations` v1) dans les PDF de MedRevise.
 
 ## ✅ Fait (poussé sur main)
-- 85290d4 : texte rattrapé après coupure rangé sur la page affichée quand il a été dit.
-- 697f22f : « Retranscrire » un passage non transcrit depuis l'audio local (`transcription/retranscription.js`, `passagesNonTranscrits.js`).
-- 69192ca : Accueil › onglet « À retranscrire » + file en arrière-plan (`fileRetranscription.js`, `ARetranscrire.jsx`, pastille) ; fix du texte qui disparaissait en remontant le transcript en direct (`TranscriptPanel.jsx` ListeTranscript).
-- 0d05643 : fix coupure Deepgram 1011 sur longs passages — envoi asservi au traitement (≤ 20 s d'avance), morceaux de 5 min (`decouper`), 3 en parallèle, 3 essais auto, horloge Worker. Vrai Deepgram 10 min OK (script isolé), banc t-file-accueil vert.
-- 2df3ff8 : menu Fichier › « Exporter la diapo / la fiche sans annotations » (`PdfReader.jsx` exporterVierge, `MenuFichier.jsx`).
-- 104b7b2 : Bibliothèque › Exporter (par matière) : ligne « Fiche » Aucun/Original/Annoté/Les deux (`ExportMatiere.jsx`, `exportMatierePdf.js`, `lib/exportMatiere.js`).
+- 3526bf4 : Fichier › « Importer / Exporter des annotations complètes » (boîtes, groupes, flèches, surlignages, contours), aperçu, décalage de pages par empreintes, 1 entrée d'Annuler, « Retirer cet import » (volet Imports), groupes (Maj+clic › Grouper, Dégrouper), contours.
+- 4f923e3 : couleurs hex (fond_hex opaque, bord/titre/étiquette/texte_hex, couleur_hex flèches), 9 familles × 3 tons dans le sélecteur de couleur des boîtes, insécables gardés, « » et traits d'union entre lettres → insécables, sans césure.
+- 8cf3493 : géométrie EXACTE (plus de réarrangement), `entete` gauche/droite/haut + `largeur_entete`, champ `depart` des flèches (relatif à la boîte), flèches sous les boîtes + halo, puces « • » → liste à retrait, métriques figées documentées.
+- 16467de : fond opaque aussi pour les boîtes importées avant (source « claude »), export PDF : flèches dessinées avant les boîtes.
+- 1387113 : groupes sous les flèches (z-index 1) pour voir les flèches des sous-boîtes ; export PDF en 3 passes (groupes, flèches, boîtes).
+- Vérifié sur banc (preview « medrevise-banc » :5302, base locale) : fichier réel `~/Downloads/trhrhrth.json` importé sur le PDF de référence `~/Downloads/ergerg.pdf` → pages 8 et 10 superposées : mêmes positions, mêmes tracés ; déplacement de groupe OK.
 
-## 🚧 En cours
-- Rien en cours. Modifications non commitées : aucune.
-- NON vérifiés en vrai : retranscription d'un passage > 1 h contre le vrai Deepgram (le cours « Biochimie » 1 h 29 de Yoann sera le test) ; les 2 exports (2df3ff8, 104b7b2) pas cliqués dans l'app ; rien sur vrai iPad.
+## 🚧 En cours / non vérifié
+- Dernier correctif (1387113) : build + tests OK, PAS revu à l'écran ni chez Yoann.
+- Chez Yoann, la capture montrait un ANCIEN import (groupes « haut », sans `depart`) : il doit recharger (Cmd+Maj+R), « Retirer cet import » puis réimporter `trhrhrth.json`. Pas encore confirmé.
+- Demande interrompue (pas traitée) : corriger les 13 textes de boîtes du cours « 3 3 Muscles de la jambe » (`~/Downloads/annotations (13).json`, format textes d'annotations {id, ref, text} ; visuel `~/Downloads/3-3-Muscles-de-la-jambe-export-ia-p1-13.pdf`). Le transcript avait été collé dans le chat (très bruité) et n'est PAS sauvegardé : le redemander si besoin. Rendre le même JSON, seuls les "text" modifiés, sans rien inventer.
 
 ## ➡️ Prochaines étapes
-1. Attendre le retour de Yoann (retranscription des 3 cours, exports fiche).
-2. Si un export fiche échoue : vérifier `rec.nsAnnot` (calque de la fiche, store `companion_pdf`) dans `exportMatierePdf.js`.
-3. Si Deepgram coupe encore : regarder `AVANCE_S` / `EN_PARALLELE` dans `retranscription.js`.
+1. Attendre le retour de Yoann sur la page 10 après réimport ; s'il redemande la correction des textes « Muscles de la jambe », la faire (voir ci-dessus).
+2. Si une flèche passe encore sur un texte : vérifier z-index (`src/styles/pdfreader-v2.css`, fin de fichier) et `sommetsConnecteur` (`src/medrevise/pdf/flechesGeo.js`).
 
 ## 🧭 Décisions prises
-- Retranscription au rythme de Deepgram (≈ 1,3× temps réel par connexion) : l'envoi accéléré 30× le fait couper (reproduit : 51 mots / 1 372).
-- Export « sans annotations » = blob PDF d'origine ; les pages ajoutées dans l'app (annotations) n'y sont pas.
+- Positions du fichier = vérité ; boîte qui déborde : grandit à l'écran + signalée dans l'aperçu (jamais réécrite).
+- Métriques figées (doc § Métriques) : Plus Jakarta Sans, taille N px1000, interligne 1,3, bord 1,5, marges 10/8, rayon 6, étiquette 0,8N, puces retrait 1em + 0,25em.
+- Réimport d'un export MedRevise (bloc `rendu`) : jamais réagencé.
 
 ## 📁 Fichiers clés
-- `src/medrevise/transcription/` (engine.js, retranscription.js, passagesNonTranscrits.js, fileRetranscription.js, ARetranscrire.jsx, audioLocal.js)
-- `docs/compte-rendu-retranscription.md` · `scripts/tests-transcription-fiable/` (bancs)
+- `src/medrevise/lib/annotationsCompletes.js` (module pur : lecture, aperçu, construction, export, agencerGroupe)
+- `src/medrevise/pdf/AnnotationsCompletes.jsx` (panneau), `PdfReader.jsx` (analyserComplet, importerComplet, mesurerBoite, grouper), `PdfPage.jsx` (NoteBox, groupes, styleFondBoite), `exportAnnote.js`, `flechesGeo.js`, `lib/palette.js` (FAMILLES_BOITES)
+- `docs/format-import-annotations.md`, `tests/import-annotations/` (exemple.json + 23 tests)
 
 ## 🛠️ Commandes utiles
-- Build : `npm run build` · Tests : `npx vitest run tests` (2 échecs anciens connus : crayon, emploi-du-temps api)
-- Banc : `node scripts/tests-transcription-fiable/faux-deepgram-fidele.mjs` + preview « medrevise-banc-fiable » :5306 + `node t-file-accueil.mjs`
-- Vrai Deepgram : `relais-jeton.mjs` (:54426) puis script isolé avec REEL=1
+- `npm run build` · `npx vitest run tests/import-annotations` · suite : `npx vitest run tests` (2 échecs anciens connus : crayon, emploi-du-temps api)
+- Banc : preview « medrevise-banc » ; fichiers de test servis depuis `node_modules/.banc/` (ignoré par git, supprimé après usage)
 
 ## ⚠️ Pièges et préférences
-- Yoann veut des réponses courtes, du rapide ; bancs muets (Chrome --mute-audio), pas de fenêtres Chrome en boucle.
-- Vitest plante si on importe engine.js (DOMMatrix) : garder le code pur dans passagesNonTranscrits.js.
-- Français, commits conventionnels, push autonome, jamais de force push ; ne jamais toucher MealWeek ni src/shared.
+- Yoann veut des réponses courtes, en français ; jamais toucher MealWeek ni `src/shared/` ; commits conventionnels + push autonome, jamais force push.
+- Vitest plante si on importe pdfShared.js (pdf.js) : le simuler (vi.mock) comme dans le test d'import.
+- Accès Vercel MCP refusé (403) : impossible de vérifier un déploiement.
 <!-- PASSATION:FIN -->
 
 ## Historique des clôtures
+- 2026-12-11 11:34 – /cloture : import/export d'annotations complètes (3526bf4→1387113), fidélité vérifiée sur la référence ; suite = retour de Yoann + correction textes « Muscles de la jambe ».
 - 2026-12-10 18:24 – /cloture : retranscription (onglet À retranscrire, fix 1011 Deepgram 0d05643) + exports sans annotations (2df3ff8, 104b7b2) ; suite = retour de Yoann.
 - 2026-12-06 – /goal export par matière « pour Claude » livré (Bibliothèque › … › Exporter…) : ZIP par cours (flashcards.pdf/.md, images, diapo original/annoté), bancs verts ordinateur / iPad / téléphone, test IA OK, MealWeek identique — docs/compte-rendu-export-matiere.md.
 - 2026-12-03 20:47 – /cloture : transcription fiable livrée (cd0ee6f, 7e9e95f), vrai Deepgram 5 min OK ; suite = retour de Yoann sur un vrai cours.
