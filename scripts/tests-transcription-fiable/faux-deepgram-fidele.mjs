@@ -11,7 +11,8 @@
 // Pannes : POST /__couper?refus=N (coupe net + refuse N s) · /__geler?s=N (plus rien ne passe, sans fermer : le Wi-Fi coupé
 // vu du navigateur ; le socket n'est plus lu, son tampon se remplit) · /__erreur (message Error puis fermeture 1011) ·
 // /__expirer (tous les jetons expirent + coupure) · /__jetons?ttl=N · /__grant?panne=N (grant en 503 N s) ·
-// /__confiance?v=0.6 (confiance des mots).
+// /__confiance?v=0.6 (confiance des mots) · /__vide (11/12 : résultats vides SANS erreur sur les connexions en cours —
+// l'arrêt silencieux vu de l'app ; une nouvelle connexion répond normalement).
 // Lecture : GET /cours.wav (Range), /reference.json, /__etat, /__mots?depuis=n, POST /__raz.
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -121,6 +122,7 @@ function session(socket, query) {
   etat.erreur = () => { envoyer({ type: 'Error', err_code: 'INTERNAL_SERVER_ERROR', description: 'Simulated Deepgram internal error (banc)' }); fermer(1011, 'Simulated Deepgram internal error (banc)'); };
   const conf = (i) => Math.max(0.05, Math.min(0.999, confiance + ((i * 7919) % 11 - 5) / 200));
   const resultat = (mots, isFinal, extra = {}) => {
+    if (etat.vide) mots = []; // (11/12) arrêt silencieux simulé : des résultats VIDES, sans erreur, sur cette connexion
     if (isFinal) motsFinals.push(...mots.map((m) => ({ i: m.i, w: m.w, conn: id })));
     const start = mots.length ? mots[0].start : Math.max(0, t() - 1);
     const end = mots.length ? mots[mots.length - 1].end : t();
@@ -247,6 +249,7 @@ const serveur = http.createServer((req, res) => {
   if (u.pathname === '/__raz') { motsFinals.length = 0; indiceGlobal = null; refusJusqua = 0; grantPanneJusqua = 0; ttl = 300; confiance = 0.95; [...connexions].forEach((c) => c.couper()); journal.length = 0; return out(200, { ok: true }); }
   if (u.pathname === '/__couper') { refusJusqua = Date.now() + Number(u.searchParams.get('refus') || 0) * 1000; [...connexions].forEach((c) => c.couper()); log('PANNE couper ' + u.search); return out(200, { ok: true }); }
   if (u.pathname === '/__geler') { refusJusqua = Date.now() + Number(u.searchParams.get('s') || 20) * 1000; [...connexions].forEach((c) => c.geler()); log('PANNE geler ' + u.search); return out(200, { ok: true }); }
+  if (u.pathname === '/__vide') { [...connexions].forEach((c) => { c.vide = true; }); log('PANNE résultats vides (connexions en cours)'); return out(200, { ok: true }); } // (11/12) arrêt silencieux
   if (u.pathname === '/__erreur') { [...connexions].forEach((c) => c.erreur()); log('PANNE erreur'); return out(200, { ok: true }); }
   if (u.pathname === '/__expirer') { for (const k of jetons.keys()) jetons.set(k, 0); [...connexions].forEach((c) => c.couper()); log('PANNE jetons expirés'); return out(200, { ok: true }); }
   if (u.pathname === '/__jetons') { ttl = Number(u.searchParams.get('ttl') || 300); return out(200, { ttl }); }

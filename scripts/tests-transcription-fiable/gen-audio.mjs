@@ -50,7 +50,9 @@ function lireWav(f) {
   while (o < b.length) { const id = b.toString('ascii', o, o + 4), n = b.readUInt32LE(o + 4); if (id === 'data') return b.subarray(o + 8, o + 8 + n); o += 8 + n + (n % 2); }
   throw new Error('wav sans data ' + f);
 }
-const dire = (texte, f) => new Promise((ok, ko) => { const p = spawn('say', ['-v', 'Thomas', '-o', f, '--data-format=LEI16@16000', texte]); p.on('exit', (c) => (c === 0 ? ok() : ko(new Error('say ' + c)))); });
+// (12/12) un `say` peut rester bloqué (synthèse macOS saturée à 8 en parallèle) : 30 s max, 3 essais
+const dire1 = (texte, f) => new Promise((ok, ko) => { const p = spawn('say', ['-v', 'Thomas', '-o', f, '--data-format=LEI16@16000', texte]); const t = setTimeout(() => { p.kill('SIGKILL'); ko(new Error('say bloqué')); }, 30000); p.on('exit', (c) => { clearTimeout(t); c === 0 ? ok() : ko(new Error('say ' + c)); }); });
+const dire = async (texte, f) => { for (let i = 1; ; i++) { try { return await dire1(texte, f); } catch (e) { if (i >= 3) throw e; } } };
 
 const SR = 16000;
 const cible = MINUTES * 60;
@@ -61,7 +63,7 @@ for (let i = 0; i < n; i++) phrases.push(phrase(i));
 let fait = 0;
 const file = phrases.map((t, i) => ({ t, i, f: path.join(DOSSIER, `p${String(i).padStart(5, '0')}.wav`) }));
 const travail = async () => { for (;;) { const x = file.shift(); if (!x) return; if (!fs.existsSync(x.f)) await dire(x.t, x.f); fait++; if (fait % 200 === 0) console.log(`${fait}/${n}`); } };
-await Promise.all(Array.from({ length: 8 }, travail));
+await Promise.all(Array.from({ length: Number(process.env.PARALLELE || 3) }, travail));
 
 const morceaux = []; const mots = []; let t = 1.0; // 1 s de silence au début
 morceaux.push(Buffer.alloc(SR * 2));

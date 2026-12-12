@@ -144,6 +144,7 @@ let libelleDefaut = null; // libellé de l'entrée « par défaut » au démarra
 /* (11/12) garde-fou des arrêts silencieux */
 let voixSansMot = 0; // secondes de voix envoyées depuis le dernier mot reçu de Deepgram
 let dernierMotA = 0;
+let seuilGardeFou = 20; // s ; doublé (≤ 120) si un rattrapage du garde-fou ne trouve aucun mot : de la musique, une vidéo
 let dernierViderJournal = 0;
 let octetsDernierBloc = 0;
 
@@ -309,7 +310,7 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
     marquerVivante(session.id);
   }
   dernierSon = Date.now();
-  voixSansMot = 0; dernierMotA = Date.now(); dernierViderJournal = Date.now();
+  voixSansMot = 0; dernierMotA = Date.now(); dernierViderJournal = Date.now(); seuilGardeFou = GARDE_FOU_S;
   /* (03/12) état de la chaîne, pouls (Worker), audio local de la session, libellé de l'entrée par défaut */
   Object.assign(mc, MC0(), { debut: Date.now(), dernierSon: Date.now(), dernierBloc: Date.now(), enLigne: typeof navigator === 'undefined' || navigator.onLine !== false });
   mc.capture = { etat: 'ok', libelle: capture.libelle, raison: null, relanceeA: 0, raisonRelance: null };
@@ -551,7 +552,7 @@ function tic(now) {
     }
     /* (11/12) GARDE-FOU : de la voix part vers Deepgram depuis 20 s et aucun mot ne revient → jamais d'arrêt silencieux */
     if (etat.phase === 'live' && sock && sock.readyState === WebSocket.OPEN && ws === sock && !rejeuEnCours && capture && mc.capture.etat === 'ok'
-      && voixSansMot >= GARDE_FOU_S && now - dernierMotA >= GARDE_FOU_S * 1000) gardeFou(now);
+      && voixSansMot >= seuilGardeFou && now - dernierMotA >= seuilGardeFou * 1000) gardeFou(now);
     if (now - dernierViderJournal >= PART_MS) { dernierViderJournal = now; viderJournal(); }
     mc.ws.octetsEnAttente = ws && ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0;
     fermerBilan(now);
@@ -908,7 +909,7 @@ function gardeFou(now) {
   voixSansMot = 0; dernierMotA = now;
   const t1 = maintenantCours();
   if (etat.session) {
-    lancerRattrapage(couvertJusqua, t1, 'garde-fou (voix sans mots)');
+    lancerRattrapage(couvertJusqua, t1, 'garde-fou (voix sans mots)', { gardeFou: true });
     protegerAudio(etat.session.id, true, 'Arrêt silencieux détecté (garde-fou)').catch(() => {});
   }
   couvertJusqua = Math.max(couvertJusqua, t1);
@@ -923,7 +924,7 @@ function gardeFou(now) {
    (onglet À retranscrire de l'Accueil). */
 let fileRattrapage = Promise.resolve();
 const MARQUE_RATTRAPAGE = 'Rattrapage du passage en cours…';
-function lancerRattrapage(t0, t1, raison) {
+function lancerRattrapage(t0, t1, raison, { gardeFou: deGardeFou = false } = {}) {
   if (!etat.session || !(t1 - t0 > 0.5)) return;
   const s0 = etat.session;
   const sess = { id: s0.id, courseId: s0.courseId, keyterms: s0.keyterms || [], diarize: !!s0.diarize };
@@ -932,7 +933,7 @@ function lancerRattrapage(t0, t1, raison) {
   mc.rattrapage.enCours++; mc.rattrapage.secondes += trou.t1 - trou.t0;
   noterChaine('rattrapage-debut', { ...trou, raison });
   protegerAudio(sess.id, true, 'Passage rattrapé (' + raison + ')').catch(() => {});
-  fileRattrapage = fileRattrapage.then(() => executerRattrapage(sess, trou)).catch((e) => noterChaine('rattrapage-erreur', { message: String((e && e.message) || e).slice(0, 160) }));
+  fileRattrapage = fileRattrapage.then(() => executerRattrapage(sess, trou, deGardeFou)).catch((e) => noterChaine('rattrapage-erreur', { message: String((e && e.message) || e).slice(0, 160) }));
 }
 async function appliquerASession(id, fn) {
   if (etat.session && etat.session.id === id) { majSession(fn); return; }
@@ -943,7 +944,7 @@ async function appliquerASession(id, fn) {
   await viderEcritures();
   pousserMaintenant(id).catch(() => {});
 }
-async function executerRattrapage(sess, trou) {
+async function executerRattrapage(sess, trou, deGardeFou = false) {
   const horloge = creerHorloge();
   let echecs = 0, mots = 0;
   try {
@@ -966,6 +967,7 @@ async function executerRattrapage(sess, trou) {
   if (echecs) {
     await appliquerASession(sess.id, (s) => ({ ...s, segments: s.segments.map((g) => (g.rattrapage && g.status === 'gap' && g.text === MARQUE_RATTRAPAGE && g.t1 > trou.t0 && g.t0 < trou.t1 ? { ...g, text: 'Audio non transcrit — à retranscrire depuis l’audio de cet appareil', rattrapage: false } : g)) }));
   }
+  if (deGardeFou && !echecs) seuilGardeFou = mots ? GARDE_FOU_S : Math.min(120, seuilGardeFou * 2); // pas de mots : pas de la parole
   mc.rattrapage.enCours = Math.max(0, mc.rattrapage.enCours - 1);
   if (echecs) mc.rattrapage.echecs++; else mc.rattrapage.faits++;
   noterChaine('rattrapage-fin', { ...trou, mots, echecs });

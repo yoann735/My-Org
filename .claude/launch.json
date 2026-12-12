@@ -440,6 +440,158 @@
         "--strictPort"
       ],
       "port": 5340
+    },
+    {
+      "name": "wifi-amphi",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/tests-arrets-silencieux/wifi-amphi.mjs"
+      ],
+      "env": {
+        "DEBIT": "48000"
+      },
+      "port": 54427
+    },
+    {
+      "name": "medrevise-reel-amphi",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "--port",
+        "5310",
+        "--strictPort"
+      ],
+      "env": {
+        "VITE_SUPABASE_URL": "",
+        "VITE_SUPABASE_ANON_KEY": "",
+        "DEEPGRAM_API_KEY": "relais",
+        "DEEPGRAM_API_URL": "http://localhost:54426",
+        "DEEPGRAM_LISTEN_URL": "ws://localhost:54427/v1/listen"
+      },
+      "port": 5310
+    },
+    {
+      "name": "medrevise-reel-amphi-avant",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "/private/tmp/claude-501/s/579139247483/scratchpad/avant",
+        "--port",
+        "5311",
+        "--strictPort"
+      ],
+      "env": {
+        "VITE_SUPABASE_URL": "",
+        "VITE_SUPABASE_ANON_KEY": "",
+        "DEEPGRAM_API_KEY": "relais",
+        "DEEPGRAM_API_URL": "http://localhost:54426",
+        "DEEPGRAM_LISTEN_URL": "ws://localhost:54427/v1/listen"
+      },
+      "port": 5311
+    },
+    {
+      "name": "medrevise-copie-reelle",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "/private/tmp/claude-501/s/579139247483/scratchpad/apres",
+        "--port",
+        "5312",
+        "--strictPort"
+      ],
+      "env": {
+        "VITE_SUPABASE_URL": "",
+        "VITE_SUPABASE_ANON_KEY": "",
+        "DEEPGRAM_API_KEY": "relais",
+        "DEEPGRAM_API_URL": "http://localhost:54426",
+        "DEEPGRAM_ALLOWED_ORIGINS": "https://my-org-blue.vercel.app"
+      },
+      "port": 5312
+    },
+    {
+      "name": "proxy-https-copie",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "/private/tmp/claude-501/s/579139247483/scratchpad/https/proxy-https.mjs"
+      ],
+      "port": 54443
+    },
+    {
+      "name": "medrevise-banc-fiable-avant2",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "/private/tmp/claude-501/s/579139247483/scratchpad/avant",
+        "--port",
+        "5313",
+        "--strictPort"
+      ],
+      "env": {
+        "VITE_SUPABASE_URL": "",
+        "VITE_SUPABASE_ANON_KEY": "",
+        "DEEPGRAM_API_KEY": "cle-de-test",
+        "DEEPGRAM_API_URL": "http://localhost:54421",
+        "DEEPGRAM_LISTEN_URL": "ws://localhost:54421/v1/listen"
+      },
+      "port": 5313
+    },
+    {
+      "name": "medrevise-banc-fiable-b",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "--port",
+        "5314",
+        "--strictPort"
+      ],
+      "env": {
+        "VITE_SUPABASE_URL": "",
+        "VITE_SUPABASE_ANON_KEY": "",
+        "DEEPGRAM_API_KEY": "cle-de-test",
+        "DEEPGRAM_API_URL": "http://localhost:54422",
+        "DEEPGRAM_LISTEN_URL": "ws://localhost:54422/v1/listen"
+      },
+      "port": 5314
+    },
+    {
+      "name": "faux-deepgram-fidele-b",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/tests-transcription-fiable/faux-deepgram-fidele.mjs"
+      ],
+      "env": {
+        "PORT": "54422"
+      },
+      "port": 54422
+    },
+    {
+      "name": "medrevise-banc-fiable-c",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "--port",
+        "5315",
+        "--strictPort"
+      ],
+      "env": {
+        "VITE_SUPABASE_URL": "",
+        "VITE_SUPABASE_ANON_KEY": "",
+        "DEEPGRAM_API_KEY": "cle-de-test",
+        "DEEPGRAM_API_URL": "http://localhost:54423",
+        "DEEPGRAM_LISTEN_URL": "ws://localhost:54423/v1/listen"
+      },
+      "port": 5315
+    },
+    {
+      "name": "faux-deepgram-fidele-c",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/tests-transcription-fiable/faux-deepgram-fidele.mjs"
+      ],
+      "env": {
+        "PORT": "54423"
+      },
+      "port": 54423
     }
   ]
 }
