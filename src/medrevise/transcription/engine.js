@@ -144,6 +144,7 @@ let libelleDefaut = null; // libellé de l'entrée « par défaut » au démarra
 /* (11/12) garde-fou des arrêts silencieux */
 let voixSansMot = 0; // secondes de voix envoyées depuis le dernier mot reçu de Deepgram
 let dernierMotA = 0;
+let finMotsCours = 0; // instant de cours de la fin du dernier MOT validé (les résultats vides font avancer couvertJusqua, pas ceci)
 let seuilGardeFou = 20; // s ; doublé (≤ 120) si un rattrapage du garde-fou ne trouve aucun mot : de la musique, une vidéo
 let dernierViderJournal = 0;
 let octetsDernierBloc = 0;
@@ -310,7 +311,7 @@ export async function demarrer({ courseId, source = 'micro', deviceId = null, ke
     marquerVivante(session.id);
   }
   dernierSon = Date.now();
-  voixSansMot = 0; dernierMotA = Date.now(); dernierViderJournal = Date.now(); seuilGardeFou = GARDE_FOU_S;
+  voixSansMot = 0; dernierMotA = Date.now(); dernierViderJournal = Date.now(); seuilGardeFou = GARDE_FOU_S; finMotsCours = base;
   /* (03/12) état de la chaîne, pouls (Worker), audio local de la session, libellé de l'entrée par défaut */
   Object.assign(mc, MC0(), { debut: Date.now(), dernierSon: Date.now(), dernierBloc: Date.now(), enLigne: typeof navigator === 'undefined' || navigator.onLine !== false });
   mc.capture = { etat: 'ok', libelle: capture.libelle, raison: null, relanceeA: 0, raisonRelance: null };
@@ -846,6 +847,7 @@ function recevoir(data) {
       if (gardes.length) debut = connOffset + gardes[0].start;
     } else if (t1 <= couvertJusqua + 0.02) texte = '';
     const ancienCouvert = couvertJusqua;
+    if (texte && gardes.length) finMotsCours = Math.max(finMotsCours, connOffset + (gardes[gardes.length - 1].end || 0));
     const fin = Math.max(couvertJusqua, t1);
     couvertJusqua = fin;
     // qualité : confiance des mots validés (pastille « Qualité », 30 dernières secondes)
@@ -905,11 +907,13 @@ function gardeFou(now) {
   const voixS = Math.round(voixSansMot);
   mc.garde.incidents++; mc.garde.dernier = now;
   mc.service.silencieux = { t: now, raison: `Aucun mot reçu malgré ${voixS} s de voix : flux relancé, passage rattrapé` };
-  noterChaine('garde-fou', { voixS, sansMotS, couvert: +couvertJusqua.toFixed(1), cours: +maintenantCours().toFixed(1), incidents: mc.garde.incidents, ws: ws ? ws.readyState : -1, attente: ws ? ws.bufferedAmount : 0 });
+  noterChaine('garde-fou', { voixS, sansMotS, finMots: +finMotsCours.toFixed(1), couvert: +couvertJusqua.toFixed(1), cours: +maintenantCours().toFixed(1), incidents: mc.garde.incidents, ws: ws ? ws.readyState : -1, attente: ws ? ws.bufferedAmount : 0 });
   voixSansMot = 0; dernierMotA = now;
   const t1 = maintenantCours();
+  /* le passage part de la fin du DERNIER MOT reçu : des résultats vides (sans mots) ont pu faire avancer couvertJusqua */
+  const t0 = Math.min(couvertJusqua, Math.max(base, finMotsCours));
   if (etat.session) {
-    lancerRattrapage(couvertJusqua, t1, 'garde-fou (voix sans mots)', { gardeFou: true });
+    lancerRattrapage(t0, t1, 'garde-fou (voix sans mots)', { gardeFou: true });
     protegerAudio(etat.session.id, true, 'Arrêt silencieux détecté (garde-fou)').catch(() => {});
   }
   couvertJusqua = Math.max(couvertJusqua, t1);
